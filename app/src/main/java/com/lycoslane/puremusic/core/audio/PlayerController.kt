@@ -36,7 +36,7 @@ enum class ShuffleMode { OFF, DYNAMIC, QUEUE }
 
 data class PlayerState(
     val currentTrack: TrackEntity? = null,
-    val queue: List<TrackEntity> = emptyList(),
+    val queueItems: List<QueueItem> = emptyList(),
     val currentIndex: Int = 0,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -47,12 +47,20 @@ data class PlayerState(
     val loopMode: LoopMode = LoopMode.OFF,
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val shuffleWindowSize: Int = 10,
-    val repeatNextX: Int = 0,
+    val queueRepeatMode: QueueRepeatMode = QueueRepeatMode.OFF,
+    val sessionHistory: List<TrackEntity> = emptyList(),
+    val sessionStartedAtMs: Long = 0L,
+    val sourcePlaylistId: Long? = null,
+    val sourcePlaylistName: String? = null,
+    val sourcePlaylistTrackCount: Int = 0,
     val moodMix: MoodMixConfig = MoodMixConfig(),
     val eqEnabled: Boolean = false,
     val eqPreset: String = "flat",
     val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
-)
+) {
+    val queue: List<TrackEntity> get() = queueItems.map { it.track }
+    val repeatNextX: Int get() = queueRepeatMode.windowSize
+}
 
 class PlayerController(
     context: Context,
@@ -142,40 +150,65 @@ class PlayerController(
         tracks: List<TrackEntity>,
         startIndex: Int = 0,
         shuffleQueue: Boolean = false,
-        loopMode: LoopMode? = null
+        loopMode: LoopMode? = null,
+        sourcePlaylistId: Long? = null,
+        sourcePlaylistName: String? = null
     ) {
         if (tracks.isEmpty()) return
         val working = if (shuffleQueue) tracks.shuffled() else tracks
-        val idx = startIndex.coerceIn(0, working.lastIndex)
+        val wrapped = QueueOperations.wrapTracks(working)
+        val idx = startIndex.coerceIn(0, wrapped.lastIndex)
+        val now = System.currentTimeMillis()
         _state.update {
             it.copy(
-                queue = working,
+                queueItems = wrapped,
                 currentIndex = idx,
                 shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else it.shuffleMode,
-                loopMode = loopMode ?: it.loopMode
+                loopMode = loopMode ?: it.loopMode,
+                sessionHistory = emptyList(),
+                sessionStartedAtMs = now,
+                sourcePlaylistId = sourcePlaylistId,
+                sourcePlaylistName = sourcePlaylistName,
+                sourcePlaylistTrackCount = if (sourcePlaylistId != null) tracks.size else 0
             )
         }
         startTrackAt(idx)
     }
 
+    fun playQueueItemAt(index: Int) {
+        if (index !in _state.value.queueItems.indices) return
+        startTrackAt(index)
+    }
+
     fun appendToQueue(tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
-        val wasEmpty = _state.value.queue.isEmpty()
-        _state.update { it.copy(queue = it.queue + tracks) }
-        if (wasEmpty) startTrackAt(0)
+        val wasEmpty = _state.value.queueItems.isEmpty()
+        val wrapped = QueueOperations.wrapTracks(tracks)
+        _state.update { it.copy(queueItems = it.queueItems + wrapped) }
+        if (wasEmpty) {
+            _state.update { it.copy(sessionHistory = emptyList(), sessionStartedAtMs = System.currentTimeMillis()) }
+            startTrackAt(0)
+        }
     }
 
     private fun startTrackAt(index: Int) {
-        val q = _state.value.queue
-        val track = q.getOrNull(index) ?: return
+        val q = _state.value.queueItems
+        val track = q.getOrNull(index)?.track ?: return
         loggedCurrentTrackPlay = false
 
-        _state.update {
-            it.copy(
+        _state.update { s ->
+            val updatedHistory = if (s.sessionHistory.lastOrNull()?.id == track.id) {
+                s.sessionHistory
+            } else {
+                s.sessionHistory + track
+            }
+            s.copy(
                 currentTrack = track,
                 currentIndex = index,
                 positionMs = 0L,
-                durationMs = track.durationMs
+                durationMs = track.durationMs,
+                sessionHistory = updatedHistory,
+                sessionStartedAtMs = if (s.sessionStartedAtMs == 0L) System.currentTimeMillis() else s.sessionStartedAtMs
             )
         }
 
@@ -251,7 +284,7 @@ class PlayerController(
                 dao.updateTrack(current.copy(skipCount = current.skipCount + 1))
             }
         }
-        val q = s.queue
+        val q = s.queueItems
         if (q.isEmpty()) return
 
         if (s.loopMode == LoopMode.TRACK && !userSkipped) {
@@ -267,17 +300,28 @@ class PlayerController(
                 currentIndex = s.currentIndex,
                 windowSize = s.shuffleWindowSize
             )
-            _state.update { it.copy(queue = workingQueue) }
+            _state.update { it.copy(queueItems = workingQueue) }
+        }
+
+        // Repeat All: append finished track to end of queue so nothing is deleted
+        if (s.queueRepeatMode == QueueRepeatMode.ALL && workingQueue.size > 1) {
+            val (reordered, nextIdx) = QueueOperations.advanceWithRepeatAll(
+                queue = workingQueue,
+                currentIndex = s.currentIndex
+            )
+            _state.update { it.copy(queueItems = reordered) }
+            startTrackAt(nextIdx)
+            return
         }
 
         // Repeat X: re-insert finished track at position X ahead instead of leaving it behind
-        if (s.repeatNextX > 0 && workingQueue.size > 1) {
+        if (s.queueRepeatMode.windowSize > 0 && workingQueue.size > 1) {
             val (reordered, nextIdx) = QueueOperations.advanceWithRepeatX(
                 queue = workingQueue,
                 currentIndex = s.currentIndex,
-                repeatNextX = s.repeatNextX
+                repeatNextX = s.queueRepeatMode.windowSize
             )
-            _state.update { it.copy(queue = reordered) }
+            _state.update { it.copy(queueItems = reordered) }
             startTrackAt(nextIdx)
             return
         }
@@ -288,8 +332,8 @@ class PlayerController(
         } else if (s.moodMix.enabled && current != null && allLibraryTracks.isNotEmpty()) {
             val autoPicks = MoodMixEngine.pickNextTracks(current, allLibraryTracks, s.moodMix, limit = 5)
             if (autoPicks.isNotEmpty()) {
-                val extended = workingQueue + autoPicks
-                _state.update { it.copy(queue = extended) }
+                val extended = workingQueue + QueueOperations.wrapTracks(autoPicks)
+                _state.update { it.copy(queueItems = extended) }
                 startTrackAt(nextIdx)
             }
         } else if (s.loopMode == LoopMode.ALL) {
@@ -330,24 +374,45 @@ class PlayerController(
         }
     }
 
-    fun shuffleUpcomingQueue() {
+    fun shuffleUpcomingQueue(): Int {
+        var shuffledCount = 0
         _state.update { s ->
-            s.copy(queue = QueueOperations.shuffleUpcoming(s.queue, s.currentIndex))
+            val upcomingCount = (s.queueItems.size - (s.currentIndex + 1)).coerceAtLeast(0)
+            if (upcomingCount < 2) return@update s
+            shuffledCount = upcomingCount
+            s.copy(queueItems = QueueOperations.shuffleUpcoming(s.queueItems, s.currentIndex))
         }
+        return shuffledCount
     }
 
-    fun setRepeatNextX(x: Int) {
-        _state.update { it.copy(repeatNextX = x.coerceAtLeast(0)) }
+    fun setQueueRepeatMode(mode: QueueRepeatMode) {
+        _state.update { it.copy(queueRepeatMode = mode) }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         _state.update { s ->
-            if (fromIndex !in s.queue.indices || toIndex !in s.queue.indices) return@update s
-            val mutable = s.queue.toMutableList()
+            if (fromIndex !in s.queueItems.indices || toIndex !in s.queueItems.indices) return@update s
+            val currentUid = s.queueItems.getOrNull(s.currentIndex)?.uid
+            val mutable = s.queueItems.toMutableList()
             val item = mutable.removeAt(fromIndex)
             mutable.add(toIndex, item)
-            val newCurIdx = mutable.indexOfFirst { it.id == s.currentTrack?.id }.coerceAtLeast(0)
-            s.copy(queue = mutable, currentIndex = newCurIdx)
+            val newCurIdx = mutable.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+            s.copy(queueItems = mutable, currentIndex = newCurIdx)
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        _state.update { s ->
+            if (index !in s.queueItems.indices || s.queueItems.size <= 1) return@update s
+            val currentUid = s.queueItems.getOrNull(s.currentIndex)?.uid
+            val mutable = s.queueItems.toMutableList()
+            val removed = mutable.removeAt(index)
+            val newCurIdx = if (removed.uid == currentUid) {
+                index.coerceAtMost(mutable.lastIndex)
+            } else {
+                mutable.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+            }
+            s.copy(queueItems = mutable, currentIndex = newCurIdx)
         }
     }
 

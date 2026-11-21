@@ -24,8 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
@@ -33,7 +32,6 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -79,11 +77,14 @@ import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
 import kotlin.math.roundToInt
 
-private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, QUEUE, METADATA_DIFF }
+private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, METADATA_DIFF }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingScreen(viewModel: PureMusicViewModel) {
+fun NowPlayingScreen(
+    viewModel: PureMusicViewModel,
+    onOpenQueue: () -> Unit = {}
+) {
     val state by viewModel.playerState.collectAsState()
     val track = state.currentTrack
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
@@ -228,10 +229,10 @@ fun NowPlayingScreen(viewModel: PureMusicViewModel) {
                 onClick = { activeSheet = ActiveSheet.MOOD_MIX }
             )
             CompactActionButton(
-                icon = Icons.Rounded.QueueMusic,
+                icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 label = "Queue",
                 active = false,
-                onClick = { activeSheet = ActiveSheet.QUEUE }
+                onClick = onOpenQueue
             )
             CompactActionButton(
                 icon = Icons.Rounded.Equalizer,
@@ -250,7 +251,6 @@ fun NowPlayingScreen(viewModel: PureMusicViewModel) {
                     viewModel = viewModel,
                     onOpenMetadataDiff = { activeSheet = ActiveSheet.METADATA_DIFF }
                 )
-                ActiveSheet.QUEUE -> QueueSheet(viewModel)
                 ActiveSheet.METADATA_DIFF -> track?.let {
                     MetadataDiffSheet(track = it, viewModel = viewModel, onClose = { activeSheet = ActiveSheet.NONE })
                 }
@@ -538,78 +538,6 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun QueueSheet(viewModel: PureMusicViewModel) {
-    val state by viewModel.playerState.collectAsState()
-    var playlistName by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Working Queue (${state.queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            OutlinedButton(onClick = { viewModel.playerController.shuffleUpcomingQueue() }) {
-                Text("Shuffle Queue")
-            }
-        }
-        // Repeat X selector: Off, Repeat 5, Repeat 10, Repeat 20
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Repeat X:", style = MaterialTheme.typography.labelMedium)
-            listOf(0 to "Off", 5 to "5", 10 to "10", 20 to "20").forEach { (xVal, label) ->
-                FilterChip(
-                    selected = state.repeatNextX == xVal,
-                    onClick = { viewModel.playerController.setRepeatNextX(xVal) },
-                    label = { Text(label) }
-                )
-            }
-        }
-        if (state.queue.isNotEmpty()) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = playlistName,
-                    onValueChange = { playlistName = it },
-                    placeholder = { Text("Playlist name…") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(onClick = {
-                    viewModel.saveCurrentQueueAsPlaylist(playlistName)
-                    playlistName = ""
-                }) {
-                    Text("Save List")
-                }
-            }
-        }
-        LazyColumn(modifier = Modifier.height(300.dp)) {
-            itemsIndexed(state.queue) { index, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.playerController.playQueue(state.queue, index) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (index == state.currentIndex) "▶ ${item.title}" else item.title,
-                            fontWeight = if (index == state.currentIndex) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(item.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Row {
-                        IconButton(onClick = { viewModel.playerController.moveQueueItem(index, (index - 1).coerceAtLeast(0)) }) {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move Up")
-                        }
-                        IconButton(onClick = { viewModel.playerController.moveQueueItem(index, (index + 1).coerceAtMost(state.queue.lastIndex)) }) {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move Down")
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

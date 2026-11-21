@@ -1,9 +1,11 @@
 package com.lycoslane.puremusic.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Folder
@@ -29,18 +31,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.lycoslane.puremusic.R
 import com.lycoslane.puremusic.core.preferences.ViewMode
+import com.lycoslane.puremusic.ui.components.MiniPlayerBar
 import com.lycoslane.puremusic.ui.library.AlbumsScreen
 import com.lycoslane.puremusic.ui.library.ArtistsScreen
 import com.lycoslane.puremusic.ui.library.FoldersScreen
 import com.lycoslane.puremusic.ui.library.ListsScreen
 import com.lycoslane.puremusic.ui.nowplaying.NowPlayingScreen
+import com.lycoslane.puremusic.ui.queue.QueueScreen
 import com.lycoslane.puremusic.ui.settings.SettingsSheetContent
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
+import kotlinx.coroutines.launch
 
 enum class PureMusicTab(val labelRes: Int) {
     NOW_PLAYING(R.string.nav_now_playing),
@@ -54,10 +60,14 @@ enum class PureMusicTab(val labelRes: Int) {
 @Composable
 fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> Unit) {
     var currentTab by remember { mutableStateOf(PureMusicTab.NOW_PLAYING) }
+    var showQueueScreen by remember { mutableStateOf(false) }
+    var showSaveQueueDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val settings by viewModel.settings.collectAsState()
+    val playerState by viewModel.playerState.collectAsState()
     val statusMsg by viewModel.statusMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
@@ -66,58 +76,112 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
         }
     }
 
+    val showMiniPlayer = playerState.currentTrack != null &&
+        (currentTab != PureMusicTab.NOW_PLAYING || showQueueScreen)
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(currentTab.labelRes)) },
-                actions = {
-                    if (currentTab == PureMusicTab.ARTISTS || currentTab == PureMusicTab.ALBUMS) {
-                        IconButton(onClick = { viewModel.toggleViewMode() }) {
-                            Icon(
-                                imageVector = if (settings.viewMode == ViewMode.GRID) {
-                                    Icons.AutoMirrored.Rounded.ViewList
-                                } else {
-                                    Icons.Rounded.GridView
-                                },
-                                contentDescription = "Toggle Grid/List"
-                            )
+            if (!showQueueScreen) {
+                TopAppBar(
+                    title = { Text(stringResource(currentTab.labelRes)) },
+                    actions = {
+                        if (currentTab == PureMusicTab.ALBUMS) {
+                            IconButton(onClick = { viewModel.toggleViewMode() }) {
+                                Icon(
+                                    imageVector = if (settings.viewMode == ViewMode.GRID) {
+                                        Icons.AutoMirrored.Rounded.ViewList
+                                    } else {
+                                        Icons.Rounded.GridView
+                                    },
+                                    contentDescription = "Toggle Grid/List"
+                                )
+                            }
+                        }
+                        if (playerState.queueItems.isNotEmpty()) {
+                            IconButton(onClick = { showQueueScreen = true }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = stringResource(R.string.queue_title)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                         }
                     }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
-                    }
-                }
-            )
+                )
+            }
         },
         bottomBar = {
-            NavigationBar {
-                PureMusicTab.entries.forEach { tab ->
-                    val icon = when (tab) {
-                        PureMusicTab.NOW_PLAYING -> Icons.Rounded.PlayCircle
-                        PureMusicTab.FOLDERS -> Icons.Rounded.Folder
-                        PureMusicTab.ARTISTS -> Icons.Rounded.Person
-                        PureMusicTab.ALBUMS -> Icons.Rounded.Album
-                        PureMusicTab.LISTS -> Icons.Rounded.LibraryMusic
-                    }
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(icon, contentDescription = stringResource(tab.labelRes)) },
-                        label = { Text(stringResource(tab.labelRes)) }
+            Column {
+                if (showMiniPlayer) {
+                    MiniPlayerBar(
+                        playerState = playerState,
+                        onPrevious = { viewModel.playerController.previousTrack() },
+                        onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
+                        onNext = { viewModel.playerController.nextTrack(userSkipped = true) },
+                        onOpenNowPlaying = {
+                            showQueueScreen = false
+                            currentTab = PureMusicTab.NOW_PLAYING
+                        }
                     )
+                }
+                NavigationBar {
+                    PureMusicTab.entries.forEach { tab ->
+                        val icon = when (tab) {
+                            PureMusicTab.NOW_PLAYING -> Icons.Rounded.PlayCircle
+                            PureMusicTab.FOLDERS -> Icons.Rounded.Folder
+                            PureMusicTab.ARTISTS -> Icons.Rounded.Person
+                            PureMusicTab.ALBUMS -> Icons.Rounded.Album
+                            PureMusicTab.LISTS -> Icons.Rounded.LibraryMusic
+                        }
+                        NavigationBarItem(
+                            selected = !showQueueScreen && currentTab == tab,
+                            onClick = {
+                                showQueueScreen = false
+                                currentTab = tab
+                            },
+                            icon = { Icon(icon, contentDescription = stringResource(tab.labelRes)) },
+                            label = { Text(stringResource(tab.labelRes)) }
+                        )
+                    }
                 }
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (currentTab) {
-                PureMusicTab.NOW_PLAYING -> NowPlayingScreen(viewModel)
-                PureMusicTab.FOLDERS -> FoldersScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                PureMusicTab.ARTISTS -> ArtistsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                PureMusicTab.ALBUMS -> AlbumsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                PureMusicTab.LISTS -> ListsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+            if (showQueueScreen) {
+                QueueScreen(
+                    viewModel = viewModel,
+                    onBack = { showQueueScreen = false },
+                    onOpenSaveDialog = { showSaveQueueDialog = true },
+                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                )
+            } else {
+                when (currentTab) {
+                    PureMusicTab.NOW_PLAYING -> NowPlayingScreen(
+                        viewModel = viewModel,
+                        onOpenQueue = { showQueueScreen = true }
+                    )
+                    PureMusicTab.FOLDERS -> FoldersScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.ARTISTS -> ArtistsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.ALBUMS -> AlbumsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.LISTS -> ListsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                }
             }
+        }
+    }
+
+    if (showSaveQueueDialog) {
+        // Temporary quick-save fallback until Phase 4 replaces with SaveQueueAsPlaylistDialog
+        ModalBottomSheet(onDismissRequest = { showSaveQueueDialog = false }) {
+            com.lycoslane.puremusic.ui.queue.QuickSaveQueueFallback(
+                onSave = { name ->
+                    viewModel.saveCurrentQueueAsPlaylist(name)
+                    showSaveQueueDialog = false
+                }
+            )
         }
     }
 

@@ -28,5 +28,13 @@
 
     <string name="shuffle_off">Shuffle: Aus</string>
     <string name="shuffle_dynamic">Dynamischer Shuffle</string>
-    <string name="shuffle_queue">Shuffle-Queue</string>
+    <string name="shuffle_queue">Queue mischen</string>
+
+    <string name="queue_title">Warteschlange</string>
+    <string name="queue_empty">Warteschlange ist leer</string>
+    <string name="queue_repeat_label">Wiederholen:</string>
+    <string name="queue_repeat_off">Aus</string>
+    <string name="queue_repeat_all">Alle</string>
+    <string name="queue_save_as_playlist">Queue als neue Playlist speichern</string>
+    <string name="queue_shuffled_count">%d kommende Titel gemischt</string>
 </resources>

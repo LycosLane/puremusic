@@ -29,4 +29,12 @@
     <string name="shuffle_off">Shuffle: Off</string>
     <string name="shuffle_dynamic">Dynamic Shuffle</string>
     <string name="shuffle_queue">Shuffle Queue</string>
+
+    <string name="queue_title">Queue</string>
+    <string name="queue_empty">Queue is empty</string>
+    <string name="queue_repeat_label">Repeat:</string>
+    <string name="queue_repeat_off">Off</string>
+    <string name="queue_repeat_all">All</string>
+    <string name="queue_save_as_playlist">Save queue as new playlist</string>
+    <string name="queue_shuffled_count">Shuffled %d upcoming tracks</string>
 </resources>
