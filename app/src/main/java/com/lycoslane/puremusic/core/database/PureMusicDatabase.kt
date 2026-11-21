@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [TrackEntity::class, PlayHistoryEntity::class, PlaylistEntity::class],
-    version = 1,
+    entities = [TrackEntity::class, PlayHistoryEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class],
+    version = 2,
     exportSchema = false
 )
 abstract class PureMusicDatabase : RoomDatabase() {
@@ -23,7 +23,7 @@ abstract class PureMusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     PureMusicDatabase::class.java,
                     "puremusic.db"
-                ).build().also { instance = it }
+                ).fallbackToDestructiveMigration().build().also { instance = it }
             }
     }
 }

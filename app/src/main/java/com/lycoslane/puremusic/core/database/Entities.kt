@@ -83,3 +83,28 @@ data class PlaylistEntity(
     val smartFilterJson: String? = null,
     val createdAtMs: Long
 )
+
+@Entity(
+    tableName = "playlist_tracks",
+    primaryKeys = ["playlistId", "position"],
+    foreignKeys = [
+        ForeignKey(
+            entity = PlaylistEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["playlistId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["trackId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["trackId"])]
+)
+data class PlaylistTrackCrossRef(
+    val playlistId: Long,
+    val trackId: Long,
+    val position: Int
+)

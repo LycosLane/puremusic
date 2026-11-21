@@ -39,6 +39,23 @@ interface PureMusicDao {
 
     @Query("SELECT filePath, lastModifiedMs, fileSizeBytes FROM tracks")
     suspend fun getFileFingerprints(): List<FileFingerprint>
+
+    @Query("SELECT * FROM playlists ORDER BY createdAtMs DESC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("""
+        SELECT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.id = pt.trackId
+        WHERE pt.playlistId = :playlistId
+        ORDER BY pt.position ASC
+    """)
+    suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity>
+
+    @Insert
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistTracks(refs: List<PlaylistTrackCrossRef>)
 }
 
 data class FileFingerprint(

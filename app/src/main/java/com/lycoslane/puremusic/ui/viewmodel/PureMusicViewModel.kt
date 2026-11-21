@@ -43,6 +43,9 @@ class PureMusicViewModel(
     val recentlyAdded: StateFlow<List<TrackEntity>> = repository.observeRecentlyAdded()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val savedPlaylists: StateFlow<List<com.lycoslane.puremusic.core.database.PlaylistEntity>> = repository.observePlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val playerState: StateFlow<PlayerState> = playerController.state
 
     private val _artistRole = MutableStateFlow(ArtistRole.ARTIST)
@@ -132,6 +135,24 @@ class PureMusicViewModel(
         viewModelScope.launch {
             val res = repository.applyMetadataAndWriteToFile(original, updated, artworkUrl)
             _statusMessage.value = res.message
+        }
+    }
+
+    fun saveCurrentQueueAsPlaylist(name: String) {
+        val q = playerState.value.queue
+        if (q.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveQueueAsPlaylist(name, q)
+            _statusMessage.value = "Saved queue as '${name.trim().ifBlank { "Saved Queue" }}'"
+        }
+    }
+
+    fun playSavedPlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            val tracks = repository.getTracksForPlaylist(playlistId)
+            if (tracks.isNotEmpty()) {
+                playerController.playQueue(tracks, 0)
+            }
         }
     }
 

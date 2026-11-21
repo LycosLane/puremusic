@@ -28,6 +28,32 @@ class MusicRepository(
         return dao.observeMostPlayedSince(twelveMonthsAgo, limit)
     }
 
+    fun observePlaylists() = dao.observePlaylists()
+
+    suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> = withContext(Dispatchers.IO) {
+        dao.getTracksForPlaylist(playlistId)
+    }
+
+    suspend fun saveQueueAsPlaylist(name: String, tracks: List<TrackEntity>): Long = withContext(Dispatchers.IO) {
+        val cleanName = name.trim().ifBlank { "Saved Queue" }
+        val playlistId = dao.insertPlaylist(
+            com.lycoslane.puremusic.core.database.PlaylistEntity(
+                name = cleanName,
+                isSmart = false,
+                createdAtMs = System.currentTimeMillis()
+            )
+        )
+        val refs = tracks.mapIndexed { idx, track ->
+            com.lycoslane.puremusic.core.database.PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackId = track.id,
+                position = idx
+            )
+        }
+        dao.insertPlaylistTracks(refs)
+        playlistId
+    }
+
     suspend fun scanDirectories(rootTreeUris: Set<String>): Int = withContext(Dispatchers.IO) {
         if (rootTreeUris.isEmpty()) return@withContext 0
 

@@ -297,6 +297,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
 fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
     val mostPlayed by viewModel.mostPlayed12M.collectAsState()
     val recent by viewModel.recentlyAdded.collectAsState()
+    val savedPlaylists by viewModel.savedPlaylists.collectAsState()
     val criteria by viewModel.similarCriteria.collectAsState()
     val matches by viewModel.similarResults.collectAsState()
 
@@ -322,6 +323,24 @@ fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit)
                     },
                     label = { Text("Recently Added (${recent.size})") }
                 )
+            }
+        }
+
+        if (savedPlaylists.isNotEmpty()) {
+            item {
+                Text("Saved Lists", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    savedPlaylists.forEach { pl ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.playSavedPlaylist(pl.id)
+                                onNavigateNowPlaying()
+                            },
+                            label = { Text(pl.name) }
+                        )
+                    }
+                }
             }
         }
 

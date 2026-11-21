@@ -529,10 +529,27 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
 @Composable
 private fun QueueSheet(viewModel: PureMusicViewModel) {
     val state by viewModel.playerState.collectAsState()
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+    var playlistName by remember { mutableStateOf("") }
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Working Queue (${state.queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyColumn(modifier = Modifier.height(340.dp)) {
+        if (state.queue.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = playlistName,
+                    onValueChange = { playlistName = it },
+                    placeholder = { Text("Playlist name…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = {
+                    viewModel.saveCurrentQueueAsPlaylist(playlistName)
+                    playlistName = ""
+                }) {
+                    Text("Save List")
+                }
+            }
+        }
+        LazyColumn(modifier = Modifier.height(320.dp)) {
             itemsIndexed(state.queue) { index, item ->
                 Row(
                     modifier = Modifier
