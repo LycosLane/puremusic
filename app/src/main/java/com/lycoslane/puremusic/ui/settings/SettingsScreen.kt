@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lycoslane.puremusic.core.preferences.FolderDisplayMode
 import com.lycoslane.puremusic.core.preferences.LocaleHelper
 import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.ui.theme.PureAccent
@@ -116,6 +117,21 @@ fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (Stri
             ) {
                 Text(if (isScanning) "Scanning…" else "Scan Music")
             }
+        }
+
+        // Folder Browsing Mode
+        Text("Folder Browsing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = settings.folderDisplayMode == FolderDisplayMode.NAVIGATE_FOLDERS,
+                onClick = { viewModel.setFolderDisplayMode(FolderDisplayMode.NAVIGATE_FOLDERS) },
+                label = { Text("Navigate Folders") }
+            )
+            FilterChip(
+                selected = settings.folderDisplayMode == FolderDisplayMode.SHOW_ALL_FOLDERS,
+                onClick = { viewModel.setFolderDisplayMode(FolderDisplayMode.SHOW_ALL_FOLDERS) },
+                label = { Text("Show All Subfolders") }
+            )
         }
 
         // Language (English default + German switch)

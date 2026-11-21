@@ -12,6 +12,7 @@ import com.lycoslane.puremusic.core.database.TrackEntity
 import com.lycoslane.puremusic.core.network.OnlineTrackCandidate
 import com.lycoslane.puremusic.core.preferences.AppPreferences
 import com.lycoslane.puremusic.core.preferences.AppSettings
+import com.lycoslane.puremusic.core.preferences.FolderDisplayMode
 import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.domain.repository.MusicRepository
@@ -117,6 +118,13 @@ class PureMusicViewModel(
             it.copy(viewMode = if (it.viewMode == ViewMode.GRID) ViewMode.LIST else ViewMode.GRID)
         }
     }
+
+    fun setFolderDisplayMode(mode: FolderDisplayMode) {
+        preferences.update { it.copy(folderDisplayMode = mode) }
+    }
+
+    suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> =
+        repository.getTracksForPlaylist(playlistId)
 
     fun setThemeMode(mode: ThemeMode) {
         preferences.update { it.copy(themeMode = mode) }

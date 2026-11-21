@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ViewMode { GRID, LIST }
+enum class FolderDisplayMode { NAVIGATE_FOLDERS, SHOW_ALL_FOLDERS }
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -19,6 +20,7 @@ data class AppSettings(
     val darkAccent: PureAccent = PureAccent.VIOLET,
     val languageCode: String = LocaleHelper.LANG_ENGLISH,
     val viewMode: ViewMode = ViewMode.GRID,
+    val folderDisplayMode: FolderDisplayMode = FolderDisplayMode.NAVIGATE_FOLDERS,
     val uiZoom: Float = 1.0f,
     // Global audio defaults (inherited by Folder/Album/Track unless overridden)
     val defaultSpeed: Float = 1.0f,
@@ -52,6 +54,13 @@ class AppPreferences(context: Context) {
             ViewMode.valueOf(prefs.getString("view_mode", ViewMode.GRID.name) ?: ViewMode.GRID.name)
         }.getOrDefault(ViewMode.GRID)
 
+        val folderMode = runCatching {
+            FolderDisplayMode.valueOf(
+                prefs.getString("folder_display_mode", FolderDisplayMode.NAVIGATE_FOLDERS.name)
+                    ?: FolderDisplayMode.NAVIGATE_FOLDERS.name
+            )
+        }.getOrDefault(FolderDisplayMode.NAVIGATE_FOLDERS)
+
         val flow = runCatching {
             EnergyFlow.valueOf(prefs.getString("mood_energy_flow", EnergyFlow.STEADY.name) ?: EnergyFlow.STEADY.name)
         }.getOrDefault(EnergyFlow.STEADY)
@@ -67,6 +76,7 @@ class AppPreferences(context: Context) {
             darkAccent = PureAccent.fromId(prefs.getString("dark_accent", PureAccent.VIOLET.id) ?: PureAccent.VIOLET.id),
             languageCode = prefs.getString("language_code", LocaleHelper.LANG_ENGLISH) ?: LocaleHelper.LANG_ENGLISH,
             viewMode = view,
+            folderDisplayMode = folderMode,
             uiZoom = prefs.getFloat("ui_zoom", 1.0f).coerceIn(0.8f, 1.6f),
             defaultSpeed = prefs.getFloat("default_speed", 1.0f).coerceIn(0.5f, 3.0f),
             defaultPitchSemitones = prefs.getInt("default_pitch", 0).coerceIn(-12, 12),
@@ -100,6 +110,7 @@ class AppPreferences(context: Context) {
             .putString("dark_accent", s.darkAccent.id)
             .putString("language_code", s.languageCode)
             .putString("view_mode", s.viewMode.name)
+            .putString("folder_display_mode", s.folderDisplayMode.name)
             .putFloat("ui_zoom", s.uiZoom)
             .putFloat("default_speed", s.defaultSpeed)
             .putInt("default_pitch", s.defaultPitchSemitones)
