@@ -216,4 +216,22 @@ class PureMusicViewModel(
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
+
+    fun exportBackup(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ok = com.lycoslane.puremusic.domain.repository.BackupManager.exportBackupJson(
+                context, uri, preferences, allTracks.value
+            )
+            _statusMessage.value = if (ok) "Backup exported successfully" else "Backup export failed"
+        }
+    }
+
+    fun importBackup(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ok = com.lycoslane.puremusic.domain.repository.BackupManager.importBackupJson(
+                context, uri, preferences, repository.dao
+            )
+            _statusMessage.value = if (ok) "Backup imported successfully" else "Backup import failed"
+        }
+    }
 }

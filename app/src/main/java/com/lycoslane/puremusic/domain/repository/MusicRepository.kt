@@ -16,7 +16,7 @@ import java.io.File
 
 class MusicRepository(
     private val context: Context,
-    private val dao: PureMusicDao,
+    val dao: PureMusicDao,
     private val onlineClient: OnlineMetadataClient = OnlineMetadataClient()
 ) {
     fun observeAllTracks(): Flow<List<TrackEntity>> = dao.observeAllTracks()
@@ -95,31 +95,73 @@ class MusicRepository(
     suspend fun scanDirectories(rootTreeUris: Set<String>): Int = withContext(Dispatchers.IO) {
         if (rootTreeUris.isEmpty()) return@withContext 0
 
-        val existing = dao.getFileFingerprints().associateBy { it.filePath }
+        val existingByPath = dao.getAllTracksOnce().associateBy { it.filePath }
         val discovered = rootTreeUris.flatMap { uriStr ->
             HighSpeedMusicScanner.scanTreeUri(context, Uri.parse(uriStr))
         }
+        val discoveredPaths = HashSet<String>(discovered.size)
 
-        val toUpsert = ArrayList<TrackEntity>(128)
+        val toInsert = ArrayList<TrackEntity>(128)
+        val toUpdate = ArrayList<TrackEntity>(128)
         var updatedCount = 0
         val now = System.currentTimeMillis()
 
         for (safFile in discovered) {
             val key = safFile.uri.toString()
-            val fp = existing[key]
-            if (fp != null && fp.lastModifiedMs == safFile.lastModifiedMs && fp.fileSizeBytes == safFile.sizeBytes) {
+            discoveredPaths.add(key)
+            val prev = existingByPath[key]
+            if (prev != null && prev.lastModifiedMs == safFile.lastModifiedMs && prev.fileSizeBytes == safFile.sizeBytes) {
                 continue
             }
-            toUpsert.add(TagMetadataReader.readSafTrackMetadata(context, safFile, now))
+            val parsed = TagMetadataReader.readSafTrackMetadata(context, safFile, now)
+            if (prev != null) {
+                toUpdate.add(
+                    parsed.copy(
+                        id = prev.id,
+                        addedAtMs = prev.addedAtMs,
+                        lastPlayedAtMs = prev.lastPlayedAtMs,
+                        playCount = prev.playCount,
+                        skipCount = prev.skipCount,
+                        isFavorite = prev.isFavorite,
+                        trimStartMs = prev.trimStartMs,
+                        trimEndMs = prev.trimEndMs,
+                        fadeInMs = prev.fadeInMs,
+                        fadeOutMs = prev.fadeOutMs,
+                        speedOverride = prev.speedOverride,
+                        pitchSemitonesOverride = prev.pitchSemitonesOverride,
+                        eqPresetOverride = prev.eqPresetOverride
+                    )
+                )
+            } else {
+                toInsert.add(parsed)
+            }
             updatedCount++
-            if (toUpsert.size >= 100) {
-                dao.upsertTracks(toUpsert.toList())
-                toUpsert.clear()
+            if (toInsert.size >= 100) {
+                dao.insertTracks(toInsert.toList())
+                toInsert.clear()
+            }
+            if (toUpdate.size >= 100) {
+                dao.updateTracks(toUpdate.toList())
+                toUpdate.clear()
             }
         }
-        if (toUpsert.isNotEmpty()) {
-            dao.upsertTracks(toUpsert)
+        if (toInsert.isNotEmpty()) {
+            dao.insertTracks(toInsert)
         }
+        if (toUpdate.isNotEmpty()) {
+            dao.updateTracks(toUpdate)
+        }
+
+        // Prune tracks that were deleted from the configured music folders
+        if (discoveredPaths.isNotEmpty()) {
+            val staleIds = existingByPath.values
+                .filter { it.filePath !in discoveredPaths }
+                .map { it.id }
+            staleIds.chunked(500).forEach { chunk ->
+                dao.deleteTracksByIds(chunk)
+            }
+        }
+
         updatedCount
     }
 
@@ -142,11 +184,14 @@ class MusicRepository(
             val coversDir = File(context.cacheDir, "covers").apply { mkdirs() }
             val coverKey = "${updated.albumArtist.ifBlank { updated.artist }}_${updated.album}".hashCode()
             val coverFile = File(coversDir, "$coverKey.jpg")
-            coverFile.writeBytes(coverBytes)
+            TagMetadataReader.writeDownsampledCover(coverBytes, coverFile)
             finalTrack = updated.copy(coverPath = coverFile.absolutePath)
         }
 
         val result = DirectTagWriter.writeTagsToUri(context, finalTrack, coverBytes)
+        if (result.updatedFileSizeBytes != null) {
+            finalTrack = finalTrack.copy(fileSizeBytes = result.updatedFileSizeBytes)
+        }
         dao.updateTrack(finalTrack)
         result
     }

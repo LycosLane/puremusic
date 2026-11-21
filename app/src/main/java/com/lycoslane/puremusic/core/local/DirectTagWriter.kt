@@ -8,23 +8,49 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * Writes updated metadata fields directly back into the audio file's ID3v2.3 tag
- * via SAF document URI so metadata fixes persist on disk without requiring system-wide storage access.
+ * Writes updated metadata fields directly back into MP3 ID3v2.3 tags via SAF document URI
+ * while preserving untouched frames (such as embedded cover art APIC, lyrics USLT, TPOS, etc.).
  */
 object DirectTagWriter {
 
     data class TagUpdateResult(
         val success: Boolean,
-        val message: String
+        val message: String,
+        val updatedFileSizeBytes: Long? = null
+    )
+
+    private val overwrittenTextFrameIds = setOf(
+        "TIT2", "TPE1", "TPE2", "TCOM", "TALB", "TYER", "TDRC", "TCON", "TBPM", "TRCK"
     )
 
     fun writeTagsToUri(context: Context, track: TrackEntity, coverBytes: ByteArray? = null): TagUpdateResult {
-        val uri = Uri.parse(track.contentUri ?: track.filePath)
-        return runCatching {
-            val tempSource = File(context.cacheDir, "tag_src_${track.id}.tmp")
+        val uriString = track.contentUri ?: track.filePath
+        val uri = Uri.parse(uriString)
+        val decodedUri = Uri.decode(uriString).lowercase()
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+        val isMp3 = decodedUri.endsWith(".mp3") || mime == "audio/mpeg" || mime == "audio/mp3"
+
+        if (!isMp3) {
+            return TagUpdateResult(
+                success = true,
+                message = "Saved metadata in library (direct file tag writing is supported for MP3 files)"
+            )
+        }
+
+        val tempSource = File(context.cacheDir, "tag_src_${track.id}_${System.nanoTime()}.tmp")
+        return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 tempSource.outputStream().use { out -> input.copyTo(out) }
             } ?: return TagUpdateResult(false, "Cannot read file for tag update")
+
+            val (audioOffset, preservedFrames) = parseExistingId3(
+                file = tempSource,
+                preserveApic = (coverBytes == null || coverBytes.isEmpty())
+            )
+
+            if (!tempSource.exists() || tempSource.length() <= audioOffset) {
+                return TagUpdateResult(false, "Audio file content is invalid or empty")
+            }
 
             val framesOut = ByteArrayOutputStream()
             writeTextFrame(framesOut, "TIT2", track.title)
@@ -39,10 +65,14 @@ object DirectTagWriter {
             if (coverBytes != null && coverBytes.isNotEmpty()) {
                 writeApicFrame(framesOut, coverBytes)
             }
+            for (rawFrame in preservedFrames) {
+                framesOut.write(rawFrame)
+            }
 
             val framesBytes = framesOut.toByteArray()
             val tagHeader = buildId3v23Header(framesBytes.size)
-            val audioOffset = findAudioStartOffset(tempSource)
+            val audioBytesCount = tempSource.length() - audioOffset
+            val newTotalSize = tagHeader.size.toLong() + framesBytes.size.toLong() + audioBytesCount
 
             context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(tagHeader)
@@ -56,34 +86,99 @@ object DirectTagWriter {
                         out.write(buffer, 0, read)
                     }
                 }
-            } ?: run {
-                tempSource.delete()
-                return TagUpdateResult(false, "File is not writable via SAF")
-            }
+                out.flush()
+            } ?: return TagUpdateResult(false, "File is not writable via SAF")
 
-            tempSource.delete()
-            TagUpdateResult(true, "Tags written directly to ${track.title}")
-        }.getOrElse { e ->
+            TagUpdateResult(
+                success = true,
+                message = "Tags written directly to ${track.title}",
+                updatedFileSizeBytes = newTotalSize
+            )
+        } catch (e: Exception) {
             TagUpdateResult(false, e.localizedMessage ?: "Failed to write tags")
+        } finally {
+            runCatching { tempSource.delete() }
         }
     }
 
-    private fun findAudioStartOffset(file: File): Long {
+    /**
+     * Parses existing ID3v2 header to find exact start of MP3 audio frames
+     * and collects untouched ID3v2.3/v2.4 frames so embedded art, lyrics, etc. are not lost.
+     */
+    internal fun parseExistingId3(file: File, preserveApic: Boolean): Pair<Long, List<ByteArray>> {
+        val preserved = mutableListOf<ByteArray>()
         RandomAccessFile(file, "r").use { raf ->
+            if (raf.length() < 10L) return 0L to preserved
             val header = ByteArray(10)
-            if (raf.read(header) == 10 &&
-                header[0] == 'I'.code.toByte() &&
-                header[1] == 'D'.code.toByte() &&
-                header[2] == '3'.code.toByte()
+            raf.readFully(header)
+            if (header[0] != 'I'.code.toByte() ||
+                header[1] != 'D'.code.toByte() ||
+                header[2] != '3'.code.toByte()
             ) {
-                val size = ((header[6].toInt() and 0x7F) shl 21) or
-                    ((header[7].toInt() and 0x7F) shl 14) or
-                    ((header[8].toInt() and 0x7F) shl 7) or
-                    (header[9].toInt() and 0x7F)
-                return 10L + size
+                return 0L to preserved
             }
+
+            val version = header[3].toInt() and 0xFF
+            val flags = header[5].toInt() and 0xFF
+            val tagBodySize = TagMetadataReader.decodeSynchsafeInt(header, 6)
+            val footerSize = if (version == 4 && (flags and 0x10) != 0) 10L else 0L
+            val audioStart = (10L + tagBodySize + footerSize).coerceAtMost(raf.length())
+
+            // Only attempt frame preservation on clean (non-unsynchronized) ID3v2.3 / ID3v2.4 tags
+            if (version in 3..4 && (flags and 0x80) == 0 && tagBodySize <= 16 * 1024 * 1024) {
+                var pos = 0
+                if ((flags and 0x40) != 0 && tagBodySize >= 4) {
+                    val extBuf = ByteArray(4)
+                    raf.readFully(extBuf)
+                    val extSize = if (version == 4) {
+                        TagMetadataReader.decodeSynchsafeInt(extBuf, 0)
+                    } else {
+                        TagMetadataReader.decodeBigEndianInt(extBuf, 0)
+                    }
+                    val skip = if (version == 4) (extSize - 4).coerceAtLeast(0) else extSize.coerceAtLeast(0)
+                    if (4 + skip <= tagBodySize) {
+                        raf.seek(10L + 4L + skip)
+                        pos += 4 + skip
+                    } else {
+                        pos = tagBodySize
+                    }
+                }
+
+                while (pos + 10 <= tagBodySize) {
+                    val fh = ByteArray(10)
+                    raf.readFully(fh)
+                    val frameId = String(fh, 0, 4, Charsets.ISO_8859_1)
+                    if (frameId.all { it == '\u0000' } || !frameId.all { it in 'A'..'Z' || it in '0'..'9' }) break
+
+                    val frameSize = if (version == 4) {
+                        TagMetadataReader.decodeSynchsafeInt(fh, 4)
+                    } else {
+                        TagMetadataReader.decodeBigEndianInt(fh, 4)
+                    }
+                    if (frameSize <= 0 || pos + 10 + frameSize > tagBodySize) break
+
+                    val shouldSkip = frameId in overwrittenTextFrameIds || (frameId == "APIC" && !preserveApic)
+                    if (shouldSkip) {
+                        raf.seek(raf.filePointer + frameSize)
+                    } else {
+                        val payload = ByteArray(frameSize)
+                        raf.readFully(payload)
+                        val v23Frame = ByteArray(10 + frameSize)
+                        System.arraycopy(fh, 0, v23Frame, 0, 4)
+                        v23Frame[4] = ((frameSize ushr 24) and 0xFF).toByte()
+                        v23Frame[5] = ((frameSize ushr 16) and 0xFF).toByte()
+                        v23Frame[6] = ((frameSize ushr 8) and 0xFF).toByte()
+                        v23Frame[7] = (frameSize and 0xFF).toByte()
+                        v23Frame[8] = 0
+                        v23Frame[9] = 0
+                        System.arraycopy(payload, 0, v23Frame, 10, frameSize)
+                        preserved.add(v23Frame)
+                    }
+                    pos += 10 + frameSize
+                }
+            }
+            return audioStart to preserved
         }
-        return 0L
     }
 
     private fun buildId3v23Header(bodySize: Int): ByteArray {

@@ -1,5 +1,6 @@
 package com.lycoslane.puremusic.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,6 +69,13 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
     val statusMsg by viewModel.statusMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = showQueueScreen) {
+        showQueueScreen = false
+    }
+    BackHandler(enabled = !showQueueScreen && currentTab != PureMusicTab.NOW_PLAYING) {
+        currentTab = PureMusicTab.NOW_PLAYING
+    }
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {

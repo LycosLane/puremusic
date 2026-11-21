@@ -1,5 +1,6 @@
 package com.lycoslane.puremusic.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,10 @@ private fun HierarchicalFoldersBrowser(
 ) {
     var currentPath by remember { mutableStateOf<List<String>>(emptyList()) }
     var longPressedTrackIndex by remember { mutableStateOf<Int?>(null) }
+
+    BackHandler(enabled = currentPath.isNotEmpty()) {
+        currentPath = currentPath.dropLast(1)
+    }
 
     val segmentedTracks = remember(allTracks) {
         allTracks.map { track ->
@@ -187,6 +192,10 @@ private fun FlatFoldersBrowser(
 ) {
     val groupedByFolder = remember(allTracks) { allTracks.groupBy { it.folderPath }.toSortedMap() }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = selectedFolder != null) {
+        selectedFolder = null
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(

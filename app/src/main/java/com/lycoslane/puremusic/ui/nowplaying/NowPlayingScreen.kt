@@ -106,14 +106,10 @@ fun NowPlayingScreen(
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
-            val bitmap = remember(track?.coverPath) {
-                track?.coverPath?.let { path ->
-                    if (File(path).exists()) BitmapFactory.decodeFile(path) else null
-                }
-            }
+            val bitmap = com.lycoslane.puremusic.ui.components.rememberCoverBitmap(track?.coverPath)
             if (bitmap != null) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = bitmap,
                     contentDescription = track?.album,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
@@ -150,16 +146,29 @@ fun NowPlayingScreen(
             )
         }
 
-        // Seekbar
+        // Seekbar (decoupled scrub state prevents decoder stutter while dragging)
         Column(modifier = Modifier.fillMaxWidth()) {
             val dur = state.durationMs.coerceAtLeast(1L)
+            var isScrubbing by remember(track?.id) { mutableStateOf(false) }
+            var scrubPosMs by remember(track?.id) { mutableStateOf(0f) }
+            val displayPosMs = if (isScrubbing) scrubPosMs.toLong() else state.positionMs
+
             Slider(
-                value = state.positionMs.toFloat().coerceIn(0f, dur.toFloat()),
-                onValueChange = { viewModel.playerController.seekTo(it.toLong()) },
+                value = (if (isScrubbing) scrubPosMs else state.positionMs.toFloat()).coerceIn(0f, dur.toFloat()),
+                onValueChange = {
+                    isScrubbing = true
+                    scrubPosMs = it
+                },
+                onValueChangeFinished = {
+                    if (isScrubbing) {
+                        viewModel.playerController.seekTo(scrubPosMs.toLong())
+                        isScrubbing = false
+                    }
+                },
                 valueRange = 0f..dur.toFloat()
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMs(state.positionMs), style = MaterialTheme.typography.labelSmall)
+                Text(formatMs(displayPosMs), style = MaterialTheme.typography.labelSmall)
                 Text(formatMs(state.durationMs), style = MaterialTheme.typography.labelSmall)
             }
         }

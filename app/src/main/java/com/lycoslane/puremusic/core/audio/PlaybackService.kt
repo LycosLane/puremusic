@@ -4,22 +4,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -33,6 +33,7 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_UPDATE_EQ = "com.lycoslane.puremusic.ACTION_UPDATE_EQ"
         const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
+        const val ACTION_UPDATE_SILENCE_SKIP = "com.lycoslane.puremusic.ACTION_UPDATE_SILENCE_SKIP"
 
         const val EXTRA_EQ_ENABLED = "eq_enabled"
         const val EXTRA_EQ_BANDS = "eq_bands"
@@ -40,9 +41,11 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_FADE_OUT_MS = "fade_out_ms"
         const val EXTRA_TRACK_DURATION_MS = "track_duration_ms"
         const val EXTRA_POSITION_MS = "position_ms"
+        const val EXTRA_SKIP_SILENCE = "skip_intro_outro_silence"
 
         val CMD_UPDATE_EQ = SessionCommand(ACTION_UPDATE_EQ, Bundle.EMPTY)
         val CMD_UPDATE_FADE = SessionCommand(ACTION_UPDATE_FADE, Bundle.EMPTY)
+        val CMD_UPDATE_SILENCE_SKIP = SessionCommand(ACTION_UPDATE_SILENCE_SKIP, Bundle.EMPTY)
     }
 
     private var mediaSession: MediaSession? = null
@@ -59,6 +62,7 @@ class PlaybackService : MediaSessionService() {
         val prefs = AppPreferences(this).settings.value
         eqEnabled = prefs.eqEnabled
         eqBandsMb = prefs.eqBandsMb
+        fadeAudioProcessor.skipIntroOutroSilence = prefs.skipIntroOutroSilence
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -66,35 +70,24 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
+                // Force 16-bit PCM and software SonicAudioProcessor (enableAudioTrackPlaybackParams = false)
+                // so speed and pitch shifts remain completely smooth without hardware AudioTrack reconfig stutter.
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(false)
                     .setAudioProcessors(arrayOf(fadeAudioProcessor))
                     .build()
             }
-
-            override fun buildAudioRenderers(
-                context: Context,
-                extensionRendererMode: Int,
-                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
-                enableDecoderFallback: Boolean,
-                audioSink: AudioSink,
-                eventHandler: Handler,
-                eventListener: AudioRendererEventListener,
-                out: ArrayList<Renderer>
-            ) {
-                super.buildAudioRenderers(
-                    context,
-                    extensionRendererMode,
-                    mediaCodecSelector,
-                    enableDecoderFallback,
-                    audioSink,
-                    eventHandler,
-                    eventListener,
-                    out
-                )
-            }
         }
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,
+                30_000,
+                500,
+                1_000
+            )
+            .build()
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -102,6 +95,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -169,13 +163,27 @@ class PlaybackService : MediaSessionService() {
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo
                 ): MediaSession.ConnectionResult {
-                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                        .add(CMD_UPDATE_EQ)
-                        .add(CMD_UPDATE_FADE)
-                        .build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(sessionCommands)
-                        .build()
+                    val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                    return if (isOwnApp) {
+                        val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                            .add(CMD_UPDATE_EQ)
+                            .add(CMD_UPDATE_FADE)
+                            .add(CMD_UPDATE_SILENCE_SKIP)
+                            .build()
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailableSessionCommands(sessionCommands)
+                            .build()
+                    } else {
+                        // External controllers (System UI, Bluetooth, Lockscreen) only get safe transport controls
+                        val transportCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                            .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                            .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                            .build()
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailablePlayerCommands(transportCommands)
+                            .setAvailableSessionCommands(androidx.media3.session.SessionCommands.EMPTY)
+                            .build()
+                    }
                 }
 
                 override fun onCustomCommand(
@@ -184,6 +192,10 @@ class PlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle
                 ): ListenableFuture<SessionResult> {
+                    val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                    if (!isOwnApp) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     when (customCommand.customAction) {
                         ACTION_UPDATE_EQ -> {
                             eqEnabled = args.getBoolean(EXTRA_EQ_ENABLED, false)
@@ -197,10 +209,16 @@ class PlaybackService : MediaSessionService() {
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         ACTION_UPDATE_FADE -> {
-                            fadeAudioProcessor.fadeInMs = args.getLong(EXTRA_FADE_IN_MS, 0L)
-                            fadeAudioProcessor.fadeOutMs = args.getLong(EXTRA_FADE_OUT_MS, 0L)
-                            fadeAudioProcessor.trackDurationMs = args.getLong(EXTRA_TRACK_DURATION_MS, 0L)
-                            fadeAudioProcessor.currentPositionMs = args.getLong(EXTRA_POSITION_MS, 0L)
+                            fadeAudioProcessor.updateTrackConfig(
+                                fadeInMs = args.getLong(EXTRA_FADE_IN_MS, 0L),
+                                fadeOutMs = args.getLong(EXTRA_FADE_OUT_MS, 0L),
+                                trackDurationMs = args.getLong(EXTRA_TRACK_DURATION_MS, 0L),
+                                positionMs = args.getLong(EXTRA_POSITION_MS, 0L)
+                            )
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_UPDATE_SILENCE_SKIP -> {
+                            fadeAudioProcessor.skipIntroOutroSilence = args.getBoolean(EXTRA_SKIP_SILENCE, false)
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }

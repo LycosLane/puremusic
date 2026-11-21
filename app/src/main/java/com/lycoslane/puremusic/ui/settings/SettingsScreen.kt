@@ -185,28 +185,18 @@ fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (Stri
 
         // JSON Backup & Restore
         Text("Backup & Restore", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        val allTracks by viewModel.allTracks.collectAsState()
         val exportLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("application/json")
         ) { uri: Uri? ->
             if (uri != null) {
-                scope.launch {
-                    com.lycoslane.puremusic.domain.repository.BackupManager.exportBackupJson(
-                        context, uri, viewModel.preferences, allTracks
-                    )
-                }
+                viewModel.exportBackup(context, uri)
             }
         }
         val importLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument()
         ) { uri: Uri? ->
             if (uri != null) {
-                scope.launch {
-                    com.lycoslane.puremusic.domain.repository.BackupManager.importBackupJson(
-                        context, uri, viewModel.preferences
-                    )
-                }
+                viewModel.importBackup(context, uri)
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

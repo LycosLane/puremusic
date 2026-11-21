@@ -5,26 +5,31 @@
 [![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-brightgreen.svg)]()
 [![No Ads](https://img.shields.io/badge/Ads-None-success.svg)]()
 
-> **A clean, privacy-first, open-source music player & personal mood mix engine for Android.**  
-> High-speed local library scanning, offline Personal Mood Mix, 5-band Equalizer, non-destructive trim/fade, and direct ID3/Vorbis/MP4 tag writing. No account, no ads, and zero tracking.
+> **A clean, privacy-first, open-source music player and personal mood mix engine for Android.**  
+> High-speed Scoped SAF library scanning, background Media3 playback, offline Personal Mood Mix, 5-band Equalizer, non-destructive trim/fade, and direct MP3 ID3v2.3 tag writing. No account, no ads, and zero tracking.
 
 ---
 
 ## Key Features
 
 ### Navigation & Library Views
-* **Dedicated Now Playing Panel:** Bottom-navigation access to your current track with large artwork, playback controls, Loop (`Off` / `All` / `Track`), and dual Shuffle modes (**Dynamic Shuffle** & reorderable **Shuffle Queue**).
-* **Calm Explorer-Style Folder Browser:** Uniform, clutter-free folder rows with breadcrumbs and direct folder playback.
-* **Artists, Albums & Role Switcher:** Switch Artists between **Artist**, **Album Artist**, and **Composer**, and toggle Grid/List views across Artists and Albums.
-* **High-Speed File Access:** Direct filesystem scanning (`StorageManager` + `MANAGE_EXTERNAL_STORAGE`) with SAF fallback and Room delta scanning for 100,000+ track libraries.
+* **Now Playing & Persistent Mini-Player:** Always-accessible transport controls (Previous, Play/Pause, Next) across all tabs and views.
+* **Full-Screen Queue Management:** Dedicated Queue screen with visible upcoming track shuffling, manual reordering, **Repeat X** (`Off / 5 / 10 / 20`) with visual loop-window highlighting, and **Repeat All** (appends finished songs to the end of the queue without removing entries).
+* **Save Queue as New Playlist:** Compact save workflow with scope selection (all in queue, current & upcoming, next X upcoming, current session, played today, last X played), tap-to-prefill from existing playlists, and overwrite protection.
+* **Explorer-Style Folder Browser:** Hierarchical layer-by-layer folder navigation with breadcrumbs and recursive folder playback, plus an optional flat all-subfolders view in Settings.
+* **Artists, Albums & Lists:** Switch Artists between **Artist**, **Album Artist**, and **Composer** in a clean list view, toggle Grid/List thumbnails on Albums, and manage **My Playlists** alongside dedicated detail pages for **Smart Playlists** (*Top 12M*, *Recently Added*, *Forgotten Favorites*) and the **Similar Songs Generator**.
+* **Privacy-First Scoped File Access:** Fast bulk `DocumentsContract` cursor scanning with delta fingerprinting and zero broad storage permissions.
 
 ### Personal Mood Mix & Smart Filters
-* **Personal Mood Mix (Auto-Continue):** Offline recommendation engine with a **Familiar ↔ Surprise Me** slider (powered by `PlayHistory`, skip count, genre clusters, and BPM) and a visual **Energy Flow** selector (**Ramp Up ◢**, **Steady ▬**, **Cool Down ◣**).
-* **Play History & Smart Playlists:** Event-based tracking for *Most Played (Last 12 Months)*, *Recently Added*, and *Forgotten Favorites*.
-* **Similar Songs Filter:** Modular checkbox filter for related genre clusters, BPM tolerance, and era/date ranges.
+* **Personal Mood Mix (Auto-Continue):** Offline recommendation engine with a **Familiar <-> Surprise Me** slider (powered by `PlayHistory`, skip count, genre clusters, and BPM) and a visual **Energy Flow** selector (**Ramp Up**, **Steady**, **Cool Down**).
+* **Similar Songs Generator:** Modular filter for related genre clusters, BPM tolerance, and era/year ranges.
 
 ### Audio DSP, Equalizer & Metadata Tagging
-* **Equalizer & Audio Effects:** 5-band EQ with presets, independent **Pitch Shift** (`-12` to `+12` semitones), fine **Speed** (`0.50x`–`3.00x`), and **Intro/Outro-Only Silence Skip**.
-* **Non-Destructive Track Editing:** Per-track Start/End Trim and Fade-In/Fade-Out (`0–10s`) applied live without touching original files.
-* **Online Metadata Diff & Direct Tag Writing:** Search online metadata, compare field-by-field, and write approved tags & cover art directly back into `.mp3`, `.flac`, `.m4a`, `.ogg`, and `.opus` files.
-* **Pure Suite Standards:** Symmetric **Global → Folder/Album/Playlist → Track** settings inheritance, Light/Dark themes with 6 accents (default **Violet**), English default UI with built-in German (`de`) switch, and JSON backup/restore.
+* **Equalizer & Audio Effects:** 5-band EQ with presets, glitch-free software **Pitch Shift** (`-12` to `+12` semitones), fine **Speed** (`0.50x` to `2.00x`), and **Intro/Outro-Only Silence Skip**.
+* **Non-Destructive Track Editing:** Per-track Start/End Trim and Fade-In/Fade-Out (`0-10s`) applied live in the PCM audio pipeline without altering original files.
+* **Online Metadata Diff & Direct MP3 Tag Writing:** Search online metadata, compare field-by-field, and write approved tags and cover art directly back into `.mp3` ID3v2.3 tags while preserving untouched frames.
+* **Pure Suite Standards:** Light/Dark themes with 6 accents (default **Violet**), English default UI with built-in German (`de`) switch, and JSON backup/restore.
+
+## License
+
+MIT License © 2026 LycosLane

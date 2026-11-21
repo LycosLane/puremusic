@@ -32,8 +32,20 @@ interface PureMusicDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTracks(tracks: List<TrackEntity>)
+
+    @Update
+    suspend fun updateTracks(tracks: List<TrackEntity>)
+
     @Update
     suspend fun updateTrack(track: TrackEntity)
+
+    @Query("SELECT * FROM tracks")
+    suspend fun getAllTracksOnce(): List<TrackEntity>
+
+    @Query("DELETE FROM tracks WHERE id IN (:ids)")
+    suspend fun deleteTracksByIds(ids: List<Long>)
 
     @Insert
     suspend fun insertPlayHistory(entry: PlayHistoryEntity)

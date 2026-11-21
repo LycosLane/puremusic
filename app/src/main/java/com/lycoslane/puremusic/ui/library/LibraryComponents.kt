@@ -212,9 +212,7 @@ fun TrackLongPressSheet(
 
 @Composable
 fun AlbumThumb(coverPath: String?, modifier: Modifier = Modifier) {
-    val bmp = remember(coverPath) {
-        coverPath?.let { if (File(it).exists()) BitmapFactory.decodeFile(it) else null }
-    }
+    val bmp = com.lycoslane.puremusic.ui.components.rememberCoverBitmap(coverPath)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -222,7 +220,7 @@ fun AlbumThumb(coverPath: String?, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         if (bmp != null) {
-            Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(bitmap = bmp, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
             Icon(Icons.Rounded.Album, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }

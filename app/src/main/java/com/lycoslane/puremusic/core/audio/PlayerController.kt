@@ -30,6 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 enum class LoopMode { OFF, ALL, TRACK }
 enum class ShuffleMode { OFF, DYNAMIC, QUEUE }
@@ -96,19 +97,27 @@ class PlayerController(
         }
 
         connectToService()
+    }
 
+    private fun startProgressPolling() {
+        if (progressJob?.isActive == true) return
         progressJob = scope.launch {
             while (isActive) {
                 val player = mediaController
                 if (player != null && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
-                    _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    _state.update { it.copy(positionMs = pos, durationMs = if (dur > 0L) dur else it.durationMs) }
                     checkAndRecordPlayHistory(pos, dur)
                 }
                 delay(400L)
             }
         }
+    }
+
+    private fun stopProgressPolling() {
+        progressJob?.cancel()
+        progressJob = null
     }
 
     private fun connectToService() {
@@ -121,6 +130,11 @@ class PlayerController(
             controller.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     _state.update { it.copy(isPlaying = isPlaying) }
+                    if (isPlaying) {
+                        startProgressPolling()
+                    } else {
+                        stopProgressPolling()
+                    }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -132,7 +146,11 @@ class PlayerController(
 
             val s = _state.value
             sendEqCommand(s.eqEnabled, s.eqBandsMb)
+            sendSilenceSkipCommand(s.skipIntroOutroSilence)
             applyPlaybackParameters()
+            if (controller.isPlaying) {
+                startProgressPolling()
+            }
 
             val pendingIdx = pendingTrackStartIndex
             if (pendingIdx != null) {
@@ -417,9 +435,11 @@ class PlayerController(
     }
 
     fun setSpeedAndPitch(speed: Float, pitchSemitones: Int) {
-        val clampedSpeed = speed.coerceIn(0.5f, 3.0f)
+        val steppedSpeed = ((speed.coerceIn(0.5f, 3.0f) * 20f).roundToInt() / 20f).coerceIn(0.5f, 3.0f)
         val clampedPitch = pitchSemitones.coerceIn(-12, 12)
-        _state.update { it.copy(speed = clampedSpeed, pitchSemitones = clampedPitch) }
+        val cur = _state.value
+        if (cur.speed == steppedSpeed && cur.pitchSemitones == clampedPitch) return
+        _state.update { it.copy(speed = steppedSpeed, pitchSemitones = clampedPitch) }
         applyPlaybackParameters()
     }
 
@@ -463,7 +483,16 @@ class PlayerController(
 
     fun setSkipIntroOutroSilence(enabled: Boolean) {
         _state.update { it.copy(skipIntroOutroSilence = enabled) }
+        sendSilenceSkipCommand(enabled)
         preferences.update { it.copy(skipIntroOutroSilence = enabled) }
+    }
+
+    private fun sendSilenceSkipCommand(enabled: Boolean) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putBoolean(PlaybackService.EXTRA_SKIP_SILENCE, enabled)
+        }
+        controller.sendCustomCommand(PlaybackService.CMD_UPDATE_SILENCE_SKIP, args)
     }
 
     fun updateTrackTrimFade(trimStartMs: Long, trimEndMs: Long, fadeInMs: Long, fadeOutMs: Long) {

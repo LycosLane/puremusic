@@ -80,11 +80,7 @@ fun MiniPlayerBar(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val bmp = remember(track.coverPath) {
-                        track.coverPath?.let { path ->
-                            if (File(path).exists()) BitmapFactory.decodeFile(path) else null
-                        }
-                    }
+                    val bmp = rememberCoverBitmap(track.coverPath)
                     Box(
                         modifier = Modifier
                             .size(42.dp)
@@ -94,7 +90,7 @@ fun MiniPlayerBar(
                     ) {
                         if (bmp != null) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = bmp,
                                 contentDescription = track.album,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop

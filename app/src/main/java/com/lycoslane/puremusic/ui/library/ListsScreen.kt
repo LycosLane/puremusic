@@ -1,5 +1,6 @@
 package com.lycoslane.puremusic.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,8 +22,11 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -31,8 +35,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,6 +68,10 @@ private sealed interface ListsPage {
 @Composable
 fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
     var page by remember { mutableStateOf<ListsPage>(ListsPage.Main) }
+
+    BackHandler(enabled = page != ListsPage.Main) {
+        page = ListsPage.Main
+    }
 
     when (val current = page) {
         ListsPage.Main -> ListsMainPage(
@@ -142,6 +152,9 @@ private fun ListsMainPage(
         val sixMonthsAgo = System.currentTimeMillis() - (180L * 86_400_000L)
         allTracks.count { it.playCount >= 5 && it.lastPlayedAtMs in 1 until sixMonthsAgo }
     }
+    var renameTarget by remember { mutableStateOf<com.lycoslane.puremusic.core.database.PlaylistWithCount?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<com.lycoslane.puremusic.core.database.PlaylistWithCount?>(null) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -246,7 +259,17 @@ private fun ListsMainPage(
                         }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Playlist")
                         }
-                        IconButton(onClick = { viewModel.deletePlaylist(pl.id) }) {
+                        IconButton(onClick = {
+                            renameTarget = pl
+                            renameText = pl.name
+                        }) {
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = "Rename Playlist",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { deleteTarget = pl }) {
                             Icon(
                                 Icons.Rounded.Delete,
                                 contentDescription = "Delete Playlist",
@@ -258,6 +281,60 @@ private fun ListsMainPage(
                 HorizontalDivider()
             }
         }
+    }
+
+    val toRename = renameTarget
+    if (toRename != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = renameText.isNotBlank(),
+                    onClick = {
+                        viewModel.renamePlaylist(toRename.id, renameText)
+                        renameTarget = null
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val toDelete = deleteTarget
+    if (toDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete Playlist?") },
+            text = { Text("Delete '${toDelete.name}' (${toDelete.trackCount} tracks)?") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deletePlaylist(toDelete.id)
+                    deleteTarget = null
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

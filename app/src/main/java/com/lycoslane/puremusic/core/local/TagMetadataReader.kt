@@ -1,10 +1,13 @@
 package com.lycoslane.puremusic.core.local
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import com.lycoslane.puremusic.core.database.TrackEntity
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.Charset
 
@@ -13,6 +16,8 @@ import java.nio.charset.Charset
  * with direct ID3v2 frame parsing for TBPM (BPM), TPE2 (Album Artist), and TCOM (Composer).
  */
 object TagMetadataReader {
+
+    private const val MAX_COVER_DIMENSION = 512
 
     fun readSafTrackMetadata(
         context: Context,
@@ -25,7 +30,9 @@ object TagMetadataReader {
         var artist = "Unknown Artist"
         var albumArtist = ""
         var composer = ""
-        var album = safFile.folderPath.substringAfterLast('/').ifBlank { "Unknown Album" }
+        val fallbackAlbum = safFile.folderPath.substringAfterLast('/').ifBlank { "Unknown Album" }
+        var album = fallbackAlbum
+        var hasExplicitAlbumTag = false
         var genre = ""
         var year = 0
         var trackNumber = 0
@@ -39,7 +46,10 @@ object TagMetadataReader {
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it.trim() }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.takeIf { it.isNotBlank() }?.let { albumArtist = it.trim() }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)?.takeIf { it.isNotBlank() }?.let { composer = it.trim() }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it.trim() }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let {
+                album = it.trim()
+                hasExplicitAlbumTag = true
+            }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)?.takeIf { it.isNotBlank() }?.let { genre = it.trim() }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.trim()?.take(4)?.toIntOrNull()?.let { year = it }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
@@ -51,12 +61,18 @@ object TagMetadataReader {
             val art = retriever.embeddedPicture
             if (art != null && art.isNotEmpty()) {
                 val coversDir = File(context.cacheDir, "covers").apply { mkdirs() }
-                val key = "${albumArtist.ifBlank { artist }}_$album".hashCode()
+                val key = if (hasExplicitAlbumTag && !album.equals("Unknown Album", ignoreCase = true)) {
+                    "${albumArtist.ifBlank { artist }}_$album".hashCode()
+                } else {
+                    "track_${safFile.uri}".hashCode()
+                }
                 val coverFile = File(coversDir, "$key.jpg")
                 if (!coverFile.exists()) {
-                    coverFile.writeBytes(art)
+                    writeDownsampledCover(art, coverFile, MAX_COVER_DIMENSION)
                 }
-                coverPath = coverFile.absolutePath
+                if (coverFile.exists()) {
+                    coverPath = coverFile.absolutePath
+                }
             }
         } catch (_: Exception) {
             // Keep filename fallback
@@ -104,39 +120,88 @@ object TagMetadataReader {
         )
     }
 
-    private fun readId3v2Extras(stream: InputStream): Map<String, String> {
+    internal fun writeDownsampledCover(artBytes: ByteArray, targetFile: File, maxDim: Int = MAX_COVER_DIMENSION) {
+        runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, boundsOpts)
+            val w = boundsOpts.outWidth
+            val h = boundsOpts.outHeight
+            if (w <= 0 || h <= 0) {
+                targetFile.writeBytes(artBytes)
+                return
+            }
+            var sampleSize = 1
+            while (w / (sampleSize * 2) >= maxDim && h / (sampleSize * 2) >= maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, decodeOpts)
+            if (decoded == null) {
+                targetFile.writeBytes(artBytes)
+                return
+            }
+            val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
+                val ratio = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height)
+                val nw = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val nh = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, nw, nh, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            FileOutputStream(targetFile).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            scaled.recycle()
+        }.onFailure {
+            runCatching { targetFile.writeBytes(artBytes) }
+        }
+    }
+
+    internal fun readId3v2Extras(stream: InputStream): Map<String, String> {
         val result = mutableMapOf<String, String>()
         val header = ByteArray(10)
-        if (stream.read(header) != 10) return result
+        if (readExact(stream, header) != 10) return result
         if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
             return result
         }
         val version = header[3].toInt() and 0xFF
-        if (version < 3) return result
+        if (version !in 3..4) return result
+        val flags = header[5].toInt() and 0xFF
 
-        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
-            ((header[7].toInt() and 0x7F) shl 14) or
-            ((header[8].toInt() and 0x7F) shl 7) or
-            (header[9].toInt() and 0x7F)
-
+        val tagSize = decodeSynchsafeInt(header, 6)
         val limit = minOf(tagSize, 512 * 1024)
         var pos = 0
+
+        // Skip ID3v2 Extended Header if bit 6 (0x40) is set
+        if ((flags and 0x40) != 0 && limit >= 4) {
+            val extSizeBuf = ByteArray(4)
+            if (readExact(stream, extSizeBuf) != 4) return result
+            val extSize = if (version == 4) {
+                decodeSynchsafeInt(extSizeBuf, 0)
+            } else {
+                decodeBigEndianInt(extSizeBuf, 0)
+            }
+            val bytesToSkip = if (version == 4) (extSize - 4).coerceAtLeast(0) else extSize.coerceAtLeast(0)
+            if (4 + bytesToSkip > limit) return result
+            skipExact(stream, bytesToSkip.toLong())
+            pos += 4 + bytesToSkip
+        }
+
         while (pos + 10 <= limit) {
             val frameHeader = ByteArray(10)
             if (readExact(stream, frameHeader) != 10) break
             val frameId = String(frameHeader, 0, 4, Charsets.ISO_8859_1)
-            if (frameId.all { it == '\u0000' }) break
+            if (frameId.all { it == '\u0000' } || !frameId.all { it in 'A'..'Z' || it in '0'..'9' }) break
 
             val frameSize = if (version == 4) {
-                ((frameHeader[4].toInt() and 0x7F) shl 21) or
-                    ((frameHeader[5].toInt() and 0x7F) shl 14) or
-                    ((frameHeader[6].toInt() and 0x7F) shl 7) or
-                    (frameHeader[7].toInt() and 0x7F)
+                decodeSynchsafeInt(frameHeader, 4)
             } else {
-                ((frameHeader[4].toInt() and 0xFF) shl 24) or
-                    ((frameHeader[5].toInt() and 0xFF) shl 16) or
-                    ((frameHeader[6].toInt() and 0xFF) shl 8) or
-                    (frameHeader[7].toInt() and 0xFF)
+                decodeBigEndianInt(frameHeader, 4)
             }
             if (frameSize <= 0 || pos + 10 + frameSize > limit) break
 
@@ -151,6 +216,18 @@ object TagMetadataReader {
         }
         return result
     }
+
+    internal fun decodeSynchsafeInt(b: ByteArray, offset: Int): Int =
+        ((b[offset].toInt() and 0x7F) shl 21) or
+            ((b[offset + 1].toInt() and 0x7F) shl 14) or
+            ((b[offset + 2].toInt() and 0x7F) shl 7) or
+            (b[offset + 3].toInt() and 0x7F)
+
+    internal fun decodeBigEndianInt(b: ByteArray, offset: Int): Int =
+        ((b[offset].toInt() and 0xFF) shl 24) or
+            ((b[offset + 1].toInt() and 0xFF) shl 16) or
+            ((b[offset + 2].toInt() and 0xFF) shl 8) or
+            (b[offset + 3].toInt() and 0xFF)
 
     private fun readExact(stream: InputStream, buf: ByteArray): Int {
         var total = 0
@@ -184,6 +261,8 @@ object TagMetadataReader {
             3 -> Charsets.UTF_8
             else -> Charsets.UTF_8
         }
-        return String(payload, 1, payload.size - 1, charset).trim('\u0000', ' ')
+        return String(payload, 1, payload.size - 1, charset)
+            .substringBefore('\u0000')
+            .trim('\u0000', ' ')
     }
 }
