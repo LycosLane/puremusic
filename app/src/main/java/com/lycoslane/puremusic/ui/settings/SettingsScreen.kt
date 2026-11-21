@@ -2,8 +2,8 @@ package com.lycoslane.puremusic.ui.settings
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,20 +19,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lycoslane.puremusic.core.local.HighSpeedMusicScanner
 import com.lycoslane.puremusic.core.preferences.LocaleHelper
 import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.ui.theme.PureAccent
@@ -44,6 +50,16 @@ fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (Stri
     val isScanning by viewModel.isScanning.collectAsState()
     val context = LocalContext.current
 
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            viewModel.addMusicFolder(uri.toString())
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -53,25 +69,48 @@ fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (Stri
     ) {
         Text("Global Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        // High-Speed Storage & Scan
-        Text("Library & High-Speed File Access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !HighSpeedMusicScanner.hasDirectFileAccess()) {
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    },
-                    modifier = Modifier.weight(1f)
+        // User-Selected Music Folders (SAF - no system-wide permission needed)
+        Text("Music Folders (Scoped Access)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        if (settings.musicRootPaths.isEmpty()) {
+            Text(
+                "No folder selected yet. Pick a music folder to scan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            settings.musicRootPaths.forEach { uriStr ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Grant File Access")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = Uri.decode(uriStr).substringAfterLast(':').ifBlank { uriStr },
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { viewModel.removeMusicFolder(uriStr) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove Folder", modifier = Modifier.size(18.dp))
+                    }
                 }
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { folderPicker.launch(null) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Add Folder")
             }
             Button(
                 onClick = { viewModel.scanLibrary() },
-                enabled = !isScanning,
+                enabled = !isScanning && settings.musicRootPaths.isNotEmpty(),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(if (isScanning) "Scanning…" else "Scan Music")

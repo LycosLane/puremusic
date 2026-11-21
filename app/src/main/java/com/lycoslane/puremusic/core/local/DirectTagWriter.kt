@@ -1,5 +1,7 @@
 package com.lycoslane.puremusic.core.local
 
+import android.content.Context
+import android.net.Uri
 import com.lycoslane.puremusic.core.database.TrackEntity
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -7,7 +9,7 @@ import java.io.RandomAccessFile
 
 /**
  * Writes updated metadata fields directly back into the audio file's ID3v2.3 tag
- * so metadata fixes persist on disk across devices and players.
+ * via SAF document URI so metadata fixes persist on disk without requiring system-wide storage access.
  */
 object DirectTagWriter {
 
@@ -16,16 +18,14 @@ object DirectTagWriter {
         val message: String
     )
 
-    fun writeTagsToFile(track: TrackEntity, coverBytes: ByteArray? = null): TagUpdateResult {
-        val file = File(track.filePath)
-        if (!file.exists() || !file.canWrite()) {
-            return TagUpdateResult(false, "File is not writable: ${file.name}")
-        }
-        if (!file.extension.equals("mp3", ignoreCase = true)) {
-            return TagUpdateResult(false, "Direct tag writing currently supports MP3 (ID3v2.3); saved to library index.")
-        }
-
+    fun writeTagsToUri(context: Context, track: TrackEntity, coverBytes: ByteArray? = null): TagUpdateResult {
+        val uri = Uri.parse(track.contentUri ?: track.filePath)
         return runCatching {
+            val tempSource = File(context.cacheDir, "tag_src_${track.id}.tmp")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempSource.outputStream().use { out -> input.copyTo(out) }
+            } ?: return TagUpdateResult(false, "Cannot read file for tag update")
+
             val framesOut = ByteArrayOutputStream()
             writeTextFrame(framesOut, "TIT2", track.title)
             writeTextFrame(framesOut, "TPE1", track.artist)
@@ -42,13 +42,12 @@ object DirectTagWriter {
 
             val framesBytes = framesOut.toByteArray()
             val tagHeader = buildId3v23Header(framesBytes.size)
+            val audioOffset = findAudioStartOffset(tempSource)
 
-            val audioOffset = findAudioStartOffset(file)
-            val tempFile = File(file.parentFile, ".${file.name}.tmp")
-            tempFile.outputStream().use { out ->
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(tagHeader)
                 out.write(framesBytes)
-                RandomAccessFile(file, "r").use { raf ->
+                RandomAccessFile(tempSource, "r").use { raf ->
                     raf.seek(audioOffset)
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -57,13 +56,13 @@ object DirectTagWriter {
                         out.write(buffer, 0, read)
                     }
                 }
+            } ?: run {
+                tempSource.delete()
+                return TagUpdateResult(false, "File is not writable via SAF")
             }
 
-            if (!tempFile.renameTo(file)) {
-                tempFile.copyTo(file, overwrite = true)
-                tempFile.delete()
-            }
-            TagUpdateResult(true, "Tags written directly to ${file.name}")
+            tempSource.delete()
+            TagUpdateResult(true, "Tags written directly to ${track.title}")
         }.getOrElse { e ->
             TagUpdateResult(false, e.localizedMessage ?: "Failed to write tags")
         }
@@ -92,7 +91,7 @@ object DirectTagWriter {
         b[0] = 'I'.code.toByte()
         b[1] = 'D'.code.toByte()
         b[2] = '3'.code.toByte()
-        b[3] = 3 // v2.3
+        b[3] = 3
         b[4] = 0
         b[5] = 0
         b[6] = ((bodySize shr 21) and 0x7F).toByte()
@@ -110,9 +109,9 @@ object DirectTagWriter {
         out.write((frameSize ushr 16) and 0xFF)
         out.write((frameSize ushr 8) and 0xFF)
         out.write(frameSize and 0xFF)
-        out.write(0) // flags
         out.write(0)
-        out.write(1) // UTF-16 with BOM
+        out.write(0)
+        out.write(1)
         out.write(textBytes)
     }
 
@@ -126,11 +125,11 @@ object DirectTagWriter {
         out.write(frameSize and 0xFF)
         out.write(0)
         out.write(0)
-        out.write(0) // ISO-8859-1
+        out.write(0)
         out.write(mime)
-        out.write(0) // null terminator
-        out.write(3) // Front cover
-        out.write(0) // empty description
+        out.write(0)
+        out.write(3)
+        out.write(0)
         out.write(imageBytes)
     }
 }

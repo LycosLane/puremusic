@@ -82,6 +82,15 @@ class PureMusicViewModel(
         }
     }
 
+    fun addMusicFolder(treeUriString: String) {
+        preferences.update { it.copy(musicRootPaths = it.musicRootPaths + treeUriString) }
+        scanLibrary()
+    }
+
+    fun removeMusicFolder(treeUriString: String) {
+        preferences.update { it.copy(musicRootPaths = it.musicRootPaths - treeUriString) }
+    }
+
     fun setArtistRole(role: ArtistRole) {
         _artistRole.value = role
     }

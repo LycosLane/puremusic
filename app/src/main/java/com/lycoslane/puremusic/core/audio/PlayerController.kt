@@ -131,7 +131,7 @@ class PlayerController(
         val q = _state.value.queue
         val track = q.getOrNull(index) ?: return
         loggedCurrentTrackPlay = false
-        val uri = Uri.fromFile(File(track.filePath))
+        val uri = Uri.parse(track.contentUri ?: track.filePath)
 
         val builder = MediaItem.Builder()
             .setUri(uri)

@@ -1,6 +1,7 @@
 package com.lycoslane.puremusic.domain.repository
 
 import android.content.Context
+import android.net.Uri
 import com.lycoslane.puremusic.core.database.PureMusicDao
 import com.lycoslane.puremusic.core.database.TrackEntity
 import com.lycoslane.puremusic.core.local.DirectTagWriter
@@ -27,28 +28,25 @@ class MusicRepository(
         return dao.observeMostPlayedSince(twelveMonthsAgo, limit)
     }
 
-    suspend fun scanDirectories(rootPaths: Set<String>): Int = withContext(Dispatchers.IO) {
-        val roots = if (rootPaths.isEmpty()) {
-            HighSpeedMusicScanner.getAvailableStorageRoots(context)
-                .map { File(it, "Music") }
-                .filter { it.exists() && it.isDirectory }
-        } else {
-            rootPaths.map { File(it) }.filter { it.exists() && it.isDirectory }
-        }
+    suspend fun scanDirectories(rootTreeUris: Set<String>): Int = withContext(Dispatchers.IO) {
+        if (rootTreeUris.isEmpty()) return@withContext 0
 
         val existing = dao.getFileFingerprints().associateBy { it.filePath }
-        val discovered = roots.flatMap { HighSpeedMusicScanner.scanAudioFilesDirect(it) }
+        val discovered = rootTreeUris.flatMap { uriStr ->
+            HighSpeedMusicScanner.scanTreeUri(context, Uri.parse(uriStr))
+        }
 
         val toUpsert = ArrayList<TrackEntity>(128)
         var updatedCount = 0
         val now = System.currentTimeMillis()
 
-        for (file in discovered) {
-            val fp = existing[file.absolutePath]
-            if (fp != null && fp.lastModifiedMs == file.lastModified() && fp.fileSizeBytes == file.length()) {
+        for (safFile in discovered) {
+            val key = safFile.uri.toString()
+            val fp = existing[key]
+            if (fp != null && fp.lastModifiedMs == safFile.lastModifiedMs && fp.fileSizeBytes == safFile.sizeBytes) {
                 continue
             }
-            toUpsert.add(TagMetadataReader.readTrackMetadata(context, file, now))
+            toUpsert.add(TagMetadataReader.readSafTrackMetadata(context, safFile, now))
             updatedCount++
             if (toUpsert.size >= 100) {
                 dao.upsertTracks(toUpsert.toList())
@@ -84,14 +82,8 @@ class MusicRepository(
             finalTrack = updated.copy(coverPath = coverFile.absolutePath)
         }
 
-        val result = DirectTagWriter.writeTagsToFile(finalTrack, coverBytes)
-        val file = File(finalTrack.filePath)
-        dao.updateTrack(
-            finalTrack.copy(
-                lastModifiedMs = if (file.exists()) file.lastModified() else finalTrack.lastModifiedMs,
-                fileSizeBytes = if (file.exists()) file.length() else finalTrack.fileSizeBytes
-            )
-        )
+        val result = DirectTagWriter.writeTagsToUri(context, finalTrack, coverBytes)
+        dao.updateTrack(finalTrack)
         result
     }
 }
