@@ -1,0 +1,435 @@
+package com.lycoslane.puremusic.ui.library
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lycoslane.puremusic.core.audio.SimilarSongsFilter
+import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.core.preferences.ViewMode
+import com.lycoslane.puremusic.ui.viewmodel.ArtistRole
+import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
+import java.io.File
+import kotlin.math.roundToInt
+
+/**
+ * Calm, uniform Explorer-style Folder Browser.
+ */
+@Composable
+fun FoldersScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+    val allTracks by viewModel.allTracks.collectAsState()
+    val groupedByFolder = remember(allTracks) { allTracks.groupBy { it.folderPath }.toSortedMap() }
+    var selectedFolder by remember { mutableStateOf<String?>(null) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = selectedFolder?.substringAfterLast("/") ?: "All Music Folders (${groupedByFolder.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = selectedFolder != null) { selectedFolder = null }
+            )
+            if (selectedFolder != null) {
+                val folderTracks = groupedByFolder[selectedFolder].orEmpty()
+                TextButton(onClick = {
+                    viewModel.playerController.playQueue(folderTracks, 0)
+                    onNavigateNowPlaying()
+                }) {
+                    Text("Play Folder")
+                }
+            }
+        }
+        HorizontalDivider()
+
+        if (selectedFolder == null) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(groupedByFolder.entries.toList()) { (folderPath, tracks) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedFolder = folderPath }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.size(14.dp))
+                            Column {
+                                Text(
+                                    text = folderPath.substringAfterLast("/").ifBlank { folderPath },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${tracks.size} tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                }
+            }
+        } else {
+            val folderTracks = groupedByFolder[selectedFolder].orEmpty()
+            TrackListContent(folderTracks) { index ->
+                viewModel.playerController.playQueue(folderTracks, index)
+                onNavigateNowPlaying()
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+    val allTracks by viewModel.allTracks.collectAsState()
+    val role by viewModel.artistRole.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+
+    val grouped = remember(allTracks, role) {
+        allTracks.groupBy { t ->
+            when (role) {
+                ArtistRole.ARTIST -> t.artist.ifBlank { "Unknown Artist" }
+                ArtistRole.ALBUM_ARTIST -> t.albumArtist.ifBlank { t.artist }
+                ArtistRole.COMPOSER -> t.composer.ifBlank { "Unknown Composer" }
+            }
+        }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            ArtistRole.entries.forEachIndexed { idx, entry ->
+                val label = when (entry) {
+                    ArtistRole.ARTIST -> "Artist"
+                    ArtistRole.ALBUM_ARTIST -> "Album Artist"
+                    ArtistRole.COMPOSER -> "Composer"
+                }
+                SegmentedButton(
+                    selected = role == entry,
+                    onClick = { viewModel.setArtistRole(entry) },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = ArtistRole.entries.size)
+                ) {
+                    Text(label, maxLines = 1)
+                }
+            }
+        }
+
+        if (settings.viewMode == ViewMode.GRID) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(grouped.entries.toList()) { (name, tracks) ->
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .clickable {
+                                viewModel.playerController.playQueue(tracks, 0)
+                                onNavigateNowPlaying()
+                            }
+                            .padding(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(grouped.entries.toList()) { (name, tracks) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.playerController.playQueue(tracks, 0)
+                                onNavigateNowPlaying()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play")
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+    val allTracks by viewModel.allTracks.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val albums = remember(allTracks) {
+        allTracks.groupBy { "${it.album}__${it.albumArtist}" }.values.toList()
+    }
+
+    if (settings.viewMode == ViewMode.GRID) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(albums) { albumTracks ->
+                val rep = albumTracks.first()
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .clickable {
+                            viewModel.playerController.playQueue(albumTracks, 0)
+                            onNavigateNowPlaying()
+                        }
+                        .padding(10.dp)
+                ) {
+                    AlbumThumb(rep.coverPath, Modifier.fillMaxWidth().aspectRatio(1f))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(rep.album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(rep.albumArtist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        }
+    } else {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(albums) { albumTracks ->
+                val rep = albumTracks.first()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.playerController.playQueue(albumTracks, 0)
+                            onNavigateNowPlaying()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlbumThumb(rep.coverPath, Modifier.size(52.dp))
+                    Spacer(modifier = Modifier.size(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(rep.album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${rep.albumArtist} · ${albumTracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+    val mostPlayed by viewModel.mostPlayed12M.collectAsState()
+    val recent by viewModel.recentlyAdded.collectAsState()
+    val criteria by viewModel.similarCriteria.collectAsState()
+    val matches by viewModel.similarResults.collectAsState()
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("Smart Playlists", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.playerController.playQueue(mostPlayed, 0)
+                        onNavigateNowPlaying()
+                    },
+                    label = { Text("Top 12M (${mostPlayed.size})") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.playerController.playQueue(recent, 0)
+                        onNavigateNowPlaying()
+                    },
+                    label = { Text("Recently Added (${recent.size})") }
+                )
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Similar Songs Filter (${matches.size} matches)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = criteria.filterByGenres,
+                    onCheckedChange = { checked -> viewModel.updateSimilarCriteria { it.copy(filterByGenres = checked) } }
+                )
+                Text("Related Genres", fontWeight = FontWeight.Medium)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SimilarSongsFilter.availableGenreClusters.values.flatten().take(5).forEach { g ->
+                    val isSelected = g in criteria.selectedGenres
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            viewModel.updateSimilarCriteria { c ->
+                                val next = if (isSelected) c.selectedGenres - g else c.selectedGenres + g
+                                c.copy(selectedGenres = next)
+                            }
+                        },
+                        label = { Text(g) }
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = criteria.filterByBpm,
+                    onCheckedChange = { checked -> viewModel.updateSimilarCriteria { it.copy(filterByBpm = checked) } }
+                )
+                Text("Similar BPM (${criteria.targetBpm} ± ${criteria.bpmTolerance})")
+            }
+            Slider(
+                value = criteria.targetBpm.toFloat(),
+                onValueChange = { v -> viewModel.updateSimilarCriteria { it.copy(targetBpm = v.roundToInt()) } },
+                valueRange = 60f..180f
+            )
+        }
+
+        itemsIndexed(matches) { idx, track ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        viewModel.playerController.playQueue(matches, idx)
+                        onNavigateNowPlaying()
+                    }
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(track.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${track.artist} · ${track.genre} · ${track.bpm} BPM", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play")
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun TrackListContent(tracks: List<TrackEntity>, onPlayIndex: (Int) -> Unit) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        itemsIndexed(tracks) { idx, track ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPlayIndex(idx) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.size(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(track.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun AlbumThumb(coverPath: String?, modifier: Modifier = Modifier) {
+    val bmp = remember(coverPath) {
+        coverPath?.let { if (File(it).exists()) BitmapFactory.decodeFile(it) else null }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bmp != null) {
+            Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Rounded.Album, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}

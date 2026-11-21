@@ -4,25 +4,43 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.lycoslane.puremusic.R
+import com.lycoslane.puremusic.core.preferences.ViewMode
+import com.lycoslane.puremusic.ui.library.AlbumsScreen
+import com.lycoslane.puremusic.ui.library.ArtistsScreen
+import com.lycoslane.puremusic.ui.library.FoldersScreen
+import com.lycoslane.puremusic.ui.library.ListsScreen
+import com.lycoslane.puremusic.ui.nowplaying.NowPlayingScreen
+import com.lycoslane.puremusic.ui.settings.SettingsSheetContent
+import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 
 enum class PureMusicTab(val labelRes: Int) {
     NOW_PLAYING(R.string.nav_now_playing),
@@ -32,11 +50,46 @@ enum class PureMusicTab(val labelRes: Int) {
     LISTS(R.string.nav_lists)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PureMusicApp() {
+fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> Unit) {
     var currentTab by remember { mutableStateOf(PureMusicTab.NOW_PLAYING) }
+    var showSettings by remember { mutableStateOf(false) }
+    val settings by viewModel.settings.collectAsState()
+    val statusMsg by viewModel.statusMessage.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMsg) {
+        statusMsg?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearStatusMessage()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(currentTab.labelRes)) },
+                actions = {
+                    if (currentTab == PureMusicTab.ARTISTS || currentTab == PureMusicTab.ALBUMS) {
+                        IconButton(onClick = { viewModel.toggleViewMode() }) {
+                            Icon(
+                                imageVector = if (settings.viewMode == ViewMode.GRID) {
+                                    Icons.AutoMirrored.Rounded.ViewList
+                                } else {
+                                    Icons.Rounded.GridView
+                                },
+                                contentDescription = "Toggle Grid/List"
+                            )
+                        }
+                    }
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                    }
+                }
+            )
+        },
         bottomBar = {
             NavigationBar {
                 PureMusicTab.entries.forEach { tab ->
@@ -57,13 +110,20 @@ fun PureMusicApp() {
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(text = stringResource(currentTab.labelRes))
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (currentTab) {
+                PureMusicTab.NOW_PLAYING -> NowPlayingScreen(viewModel)
+                PureMusicTab.FOLDERS -> FoldersScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                PureMusicTab.ARTISTS -> ArtistsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                PureMusicTab.ALBUMS -> AlbumsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                PureMusicTab.LISTS -> ListsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+            }
+        }
+    }
+
+    if (showSettings) {
+        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
+            SettingsSheetContent(viewModel = viewModel, onLanguageChanged = onLanguageChanged)
         }
     }
 }

@@ -5,21 +5,51 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.lycoslane.puremusic.core.preferences.AppPreferences
 import com.lycoslane.puremusic.core.preferences.LocaleHelper
+import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.ui.PureMusicApp
 import com.lycoslane.puremusic.ui.theme.PureMusicTheme
+import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.applyLocale(newBase, LocaleHelper.LANG_ENGLISH))
+        val prefs = AppPreferences(newBase)
+        super.attachBaseContext(LocaleHelper.applyLocale(newBase, prefs.settings.value.languageCode))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        val app = application as PureMusicApplication
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return PureMusicViewModel(app.repository, app.preferences, app.playerController) as T
+            }
+        }
+        val viewModel = ViewModelProvider(this, factory)[PureMusicViewModel::class.java]
+
         setContent {
-            PureMusicTheme {
-                PureMusicApp()
+            val settings by viewModel.settings.collectAsState()
+            val darkTheme = when (settings.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            val accent = if (darkTheme) settings.darkAccent else settings.lightAccent
+
+            PureMusicTheme(darkTheme = darkTheme, accent = accent) {
+                PureMusicApp(
+                    viewModel = viewModel,
+                    onLanguageChanged = { recreate() }
+                )
             }
         }
     }

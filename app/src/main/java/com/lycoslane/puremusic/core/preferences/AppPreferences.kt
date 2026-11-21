@@ -1,0 +1,118 @@
+package com.lycoslane.puremusic.core.preferences
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.lycoslane.puremusic.core.audio.EnergyFlow
+import com.lycoslane.puremusic.core.audio.MoodMixConfig
+import com.lycoslane.puremusic.ui.theme.PureAccent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ViewMode { GRID, LIST }
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val lightAccent: PureAccent = PureAccent.VIOLET,
+    val darkAccent: PureAccent = PureAccent.VIOLET,
+    val languageCode: String = LocaleHelper.LANG_ENGLISH,
+    val viewMode: ViewMode = ViewMode.GRID,
+    val uiZoom: Float = 1.0f,
+    // Global audio defaults (inherited by Folder/Album/Track unless overridden)
+    val defaultSpeed: Float = 1.0f,
+    val defaultPitchSemitones: Int = 0,
+    val skipIntroOutroSilence: Boolean = false,
+    val eqEnabled: Boolean = false,
+    val eqPreset: String = "flat",
+    val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    // Mood Mix
+    val moodMix: MoodMixConfig = MoodMixConfig(),
+    // Play tracking threshold
+    val playThresholdPercent: Int = 50,
+    val playThresholdMinSeconds: Int = 30,
+    // Root folders configured by user
+    val musicRootPaths: Set<String> = emptySet()
+)
+
+class AppPreferences(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("puremusic_prefs", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private fun load(): AppSettings {
+        val theme = runCatching {
+            ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
+
+        val view = runCatching {
+            ViewMode.valueOf(prefs.getString("view_mode", ViewMode.GRID.name) ?: ViewMode.GRID.name)
+        }.getOrDefault(ViewMode.GRID)
+
+        val flow = runCatching {
+            EnergyFlow.valueOf(prefs.getString("mood_energy_flow", EnergyFlow.STEADY.name) ?: EnergyFlow.STEADY.name)
+        }.getOrDefault(EnergyFlow.STEADY)
+
+        val bandsStr = prefs.getString("eq_bands_mb", "0,0,0,0,0") ?: "0,0,0,0,0"
+        val bands = bandsStr.split(",").mapNotNull { it.toIntOrNull() }.let {
+            if (it.size == 5) it else listOf(0, 0, 0, 0, 0)
+        }
+
+        return AppSettings(
+            themeMode = theme,
+            lightAccent = PureAccent.fromId(prefs.getString("light_accent", PureAccent.VIOLET.id) ?: PureAccent.VIOLET.id),
+            darkAccent = PureAccent.fromId(prefs.getString("dark_accent", PureAccent.VIOLET.id) ?: PureAccent.VIOLET.id),
+            languageCode = prefs.getString("language_code", LocaleHelper.LANG_ENGLISH) ?: LocaleHelper.LANG_ENGLISH,
+            viewMode = view,
+            uiZoom = prefs.getFloat("ui_zoom", 1.0f).coerceIn(0.8f, 1.6f),
+            defaultSpeed = prefs.getFloat("default_speed", 1.0f).coerceIn(0.5f, 3.0f),
+            defaultPitchSemitones = prefs.getInt("default_pitch", 0).coerceIn(-12, 12),
+            skipIntroOutroSilence = prefs.getBoolean("skip_intro_outro_silence", false),
+            eqEnabled = prefs.getBoolean("eq_enabled", false),
+            eqPreset = prefs.getString("eq_preset", "flat") ?: "flat",
+            eqBandsMb = bands,
+            moodMix = MoodMixConfig(
+                enabled = prefs.getBoolean("mood_enabled", false),
+                discoveryWeight = prefs.getFloat("mood_discovery", 0.5f).coerceIn(0f, 1f),
+                energyFlow = flow
+            ),
+            playThresholdPercent = prefs.getInt("play_threshold_pct", 50).coerceIn(10, 95),
+            playThresholdMinSeconds = prefs.getInt("play_threshold_sec", 30).coerceIn(5, 120),
+            musicRootPaths = prefs.getStringSet("music_roots", emptySet()) ?: emptySet()
+        )
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        _settings.update { current ->
+            val next = transform(current)
+            save(next)
+            next
+        }
+    }
+
+    private fun save(s: AppSettings) {
+        prefs.edit()
+            .putString("theme_mode", s.themeMode.name)
+            .putString("light_accent", s.lightAccent.id)
+            .putString("dark_accent", s.darkAccent.id)
+            .putString("language_code", s.languageCode)
+            .putString("view_mode", s.viewMode.name)
+            .putFloat("ui_zoom", s.uiZoom)
+            .putFloat("default_speed", s.defaultSpeed)
+            .putInt("default_pitch", s.defaultPitchSemitones)
+            .putBoolean("skip_intro_outro_silence", s.skipIntroOutroSilence)
+            .putBoolean("eq_enabled", s.eqEnabled)
+            .putString("eq_preset", s.eqPreset)
+            .putString("eq_bands_mb", s.eqBandsMb.joinToString(","))
+            .putBoolean("mood_enabled", s.moodMix.enabled)
+            .putFloat("mood_discovery", s.moodMix.discoveryWeight)
+            .putString("mood_energy_flow", s.moodMix.energyFlow.name)
+            .putInt("play_threshold_pct", s.playThresholdPercent)
+            .putInt("play_threshold_sec", s.playThresholdMinSeconds)
+            .putStringSet("music_roots", s.musicRootPaths)
+            .apply()
+    }
+}
