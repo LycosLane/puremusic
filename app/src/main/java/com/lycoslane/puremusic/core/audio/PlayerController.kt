@@ -40,6 +40,8 @@ data class PlayerState(
     val skipIntroOutroSilence: Boolean = false,
     val loopMode: LoopMode = LoopMode.OFF,
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
+    val shuffleWindowSize: Int = 10,
+    val repeatNextX: Int = 0,
     val moodMix: MoodMixConfig = MoodMixConfig(),
     val eqEnabled: Boolean = false,
     val eqPreset: String = "flat",
@@ -195,19 +197,36 @@ class PlayerController(
             return
         }
 
-        if (s.shuffleMode == ShuffleMode.DYNAMIC && q.size > 1) {
-            val nextIdx = (q.indices - s.currentIndex).random()
+        // Dynamic Shuffle: pick random track from next X upcoming songs and move it into the next slot
+        var workingQueue = q
+        if (s.shuffleMode == ShuffleMode.DYNAMIC && workingQueue.size > s.currentIndex + 1) {
+            workingQueue = QueueOperations.moveRandomFromWindowToNext(
+                queue = workingQueue,
+                currentIndex = s.currentIndex,
+                windowSize = s.shuffleWindowSize
+            )
+            _state.update { it.copy(queue = workingQueue) }
+        }
+
+        // Repeat X: re-insert finished track at position X ahead instead of leaving it behind
+        if (s.repeatNextX > 0 && workingQueue.size > 1) {
+            val (reordered, nextIdx) = QueueOperations.advanceWithRepeatX(
+                queue = workingQueue,
+                currentIndex = s.currentIndex,
+                repeatNextX = s.repeatNextX
+            )
+            _state.update { it.copy(queue = reordered) }
             startTrackAt(nextIdx)
             return
         }
 
         val nextIdx = s.currentIndex + 1
-        if (nextIdx < q.size) {
+        if (nextIdx < workingQueue.size) {
             startTrackAt(nextIdx)
         } else if (s.moodMix.enabled && current != null && allLibraryTracks.isNotEmpty()) {
             val autoPicks = MoodMixEngine.pickNextTracks(current, allLibraryTracks, s.moodMix, limit = 5)
             if (autoPicks.isNotEmpty()) {
-                val extended = q + autoPicks
+                val extended = workingQueue + autoPicks
                 _state.update { it.copy(queue = extended) }
                 startTrackAt(nextIdx)
             }
@@ -243,21 +262,19 @@ class PlayerController(
 
     fun cycleShuffleMode() {
         _state.update {
-            val next = when (it.shuffleMode) {
-                ShuffleMode.OFF -> ShuffleMode.DYNAMIC
-                ShuffleMode.DYNAMIC -> ShuffleMode.QUEUE
-                ShuffleMode.QUEUE -> ShuffleMode.OFF
-            }
-            val newQueue = if (next == ShuffleMode.QUEUE && it.queue.size > 1) {
-                val cur = it.currentTrack
-                val rest = it.queue.filter { t -> t.id != cur?.id }.shuffled()
-                if (cur != null) listOf(cur) + rest else rest
-            } else {
-                it.queue
-            }
-            val newIdx = if (next == ShuffleMode.QUEUE) 0 else it.currentIndex
-            it.copy(shuffleMode = next, queue = newQueue, currentIndex = newIdx)
+            val next = if (it.shuffleMode == ShuffleMode.DYNAMIC) ShuffleMode.OFF else ShuffleMode.DYNAMIC
+            it.copy(shuffleMode = next)
         }
+    }
+
+    fun shuffleUpcomingQueue() {
+        _state.update { s ->
+            s.copy(queue = QueueOperations.shuffleUpcoming(s.queue, s.currentIndex))
+        }
+    }
+
+    fun setRepeatNextX(x: Int) {
+        _state.update { it.copy(repeatNextX = x.coerceAtLeast(0)) }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {

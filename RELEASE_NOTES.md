@@ -1,6 +1,7 @@
-## PureMusic v0.1.2 – Scoped Folder Access & Save Queue as Playlist
+## PureMusic v0.1.3 – Smart Queue Shuffle, Repeat X & Long-Press Actions
 
 ### What's Changed
-* **Save Queue as Playlist:** Inside the **Queue** sheet, you can now save your current (shuffled or manually reordered) working queue as a persistent playlist and replay it anytime from **Lists → Saved Lists**.
-* **User-Selected Music Folders (SAF):** Removed `MANAGE_EXTERNAL_STORAGE` (system-wide All Files Access) in favor of scoped folder selection via **Settings → Add Folder** (`OpenDocumentTree`).
-* **Fast Bulk-Cursor SAF Scanner:** Uses direct `DocumentsContract` bulk cursor queries per folder combined with Room delta-fingerprinting.
+* **Player Shuffle (Next X Window):** Enabling Shuffle on the Now Playing screen picks a random track from the next 10 upcoming songs in the queue and moves it into the next slot.
+* **Queue Controls (Shuffle Queue & Repeat X):** Inside the **Queue** sheet, you can now tap **Shuffle Queue** to shuffle upcoming tracks, or select **Repeat X** (`Off`, `5`, `10`, `20`) so finished songs are re-inserted X positions ahead instead of being dropped.
+* **Playlist Action Buttons:** Folder & filtered list views now include **Queue**, **Queue & Repeat**, and **Queue & Shuffle** buttons.
+* **Long-Press Track Actions:** Long-press any track in a folder or list to **Queue up to here**, **Queue from here**, **Append track / from here to Queue**, or create a **New Playlist from here**.

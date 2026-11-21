@@ -141,9 +141,15 @@ class PureMusicViewModel(
     fun saveCurrentQueueAsPlaylist(name: String) {
         val q = playerState.value.queue
         if (q.isEmpty()) return
+        saveTracksAsNewPlaylist(name.trim().ifBlank { "Saved Queue" }, q)
+    }
+
+    fun saveTracksAsNewPlaylist(name: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        val clean = name.trim().ifBlank { "New Playlist" }
         viewModelScope.launch {
-            repository.saveQueueAsPlaylist(name, q)
-            _statusMessage.value = "Saved queue as '${name.trim().ifBlank { "Saved Queue" }}'"
+            repository.saveQueueAsPlaylist(clean, tracks)
+            _statusMessage.value = "Saved '$clean' (${tracks.size} tracks)"
         }
     }
 

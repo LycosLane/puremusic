@@ -215,7 +215,7 @@ fun NowPlayingScreen(viewModel: PureMusicViewModel) {
                 icon = Icons.Rounded.Shuffle,
                 label = when (state.shuffleMode) {
                     ShuffleMode.OFF -> "Shuffle"
-                    ShuffleMode.DYNAMIC -> "Dynamic"
+                    ShuffleMode.DYNAMIC -> "Next ${state.shuffleWindowSize}"
                     ShuffleMode.QUEUE -> "Queue Mix"
                 },
                 active = state.shuffleMode != ShuffleMode.OFF,
@@ -531,7 +531,23 @@ private fun QueueSheet(viewModel: PureMusicViewModel) {
     val state by viewModel.playerState.collectAsState()
     var playlistName by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Working Queue (${state.queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Working Queue (${state.queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = { viewModel.playerController.shuffleUpcomingQueue() }) {
+                Text("Shuffle Queue")
+            }
+        }
+        // Repeat X selector: Off, Repeat 5, Repeat 10, Repeat 20
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Repeat X:", style = MaterialTheme.typography.labelMedium)
+            listOf(0 to "Off", 5 to "5", 10 to "10", 20 to "20").forEach { (xVal, label) ->
+                FilterChip(
+                    selected = state.repeatNextX == xVal,
+                    onClick = { viewModel.playerController.setRepeatNextX(xVal) },
+                    label = { Text(label) }
+                )
+            }
+        }
         if (state.queue.isNotEmpty()) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -549,7 +565,7 @@ private fun QueueSheet(viewModel: PureMusicViewModel) {
                 }
             }
         }
-        LazyColumn(modifier = Modifier.height(320.dp)) {
+        LazyColumn(modifier = Modifier.height(300.dp)) {
             itemsIndexed(state.queue) { index, item ->
                 Row(
                     modifier = Modifier
