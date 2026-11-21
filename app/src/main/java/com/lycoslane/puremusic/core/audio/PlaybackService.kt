@@ -1,25 +1,231 @@
 package com.lycoslane.puremusic.core.audio
 
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.lycoslane.puremusic.MainActivity
+import com.lycoslane.puremusic.PureMusicApplication
+import com.lycoslane.puremusic.core.preferences.AppPreferences
 
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
+
+    companion object {
+        const val ACTION_UPDATE_EQ = "com.lycoslane.puremusic.ACTION_UPDATE_EQ"
+        const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
+
+        const val EXTRA_EQ_ENABLED = "eq_enabled"
+        const val EXTRA_EQ_BANDS = "eq_bands"
+        const val EXTRA_FADE_IN_MS = "fade_in_ms"
+        const val EXTRA_FADE_OUT_MS = "fade_out_ms"
+        const val EXTRA_TRACK_DURATION_MS = "track_duration_ms"
+        const val EXTRA_POSITION_MS = "position_ms"
+
+        val CMD_UPDATE_EQ = SessionCommand(ACTION_UPDATE_EQ, Bundle.EMPTY)
+        val CMD_UPDATE_FADE = SessionCommand(ACTION_UPDATE_FADE, Bundle.EMPTY)
+    }
+
     private var mediaSession: MediaSession? = null
+    private var exoPlayer: ExoPlayer? = null
+    private val fadeAudioProcessor = FadeAudioProcessor()
+    private val eqManager = EqualizerManager()
+
+    private var eqEnabled = false
+    private var eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build()
-        mediaSession = MediaSession.Builder(this, player).build()
+
+        val prefs = AppPreferences(this).settings.value
+        eqEnabled = prefs.eqEnabled
+        eqBandsMb = prefs.eqBandsMb
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(fadeAudioProcessor))
+                    .build()
+            }
+
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context,
+                    extensionRendererMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    audioSink,
+                    eventHandler,
+                    eventListener,
+                    out
+                )
+            }
+        }
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    eqManager.attachToSession(player.audioSessionId, eqEnabled, eqBandsMb)
+                }
+            }
+        })
+        exoPlayer = player
+
+        val forwardingPlayer = object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun seekToNext() {
+                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
+            }
+
+            override fun seekToNextMediaItem() {
+                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
+            }
+
+            override fun seekToPrevious() {
+                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
+            }
+        }
+
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+            .setSessionActivity(sessionActivityIntent)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(CMD_UPDATE_EQ)
+                        .add(CMD_UPDATE_FADE)
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    when (customCommand.customAction) {
+                        ACTION_UPDATE_EQ -> {
+                            eqEnabled = args.getBoolean(EXTRA_EQ_ENABLED, false)
+                            eqBandsMb = args.getIntArray(EXTRA_EQ_BANDS)?.toList() ?: listOf(0, 0, 0, 0, 0)
+                            val sessionId = exoPlayer?.audioSessionId ?: 0
+                            if (sessionId > 0) {
+                                eqManager.attachToSession(sessionId, eqEnabled, eqBandsMb)
+                            } else {
+                                eqManager.applySettings(eqEnabled, eqBandsMb)
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_UPDATE_FADE -> {
+                            fadeAudioProcessor.fadeInMs = args.getLong(EXTRA_FADE_IN_MS, 0L)
+                            fadeAudioProcessor.fadeOutMs = args.getLong(EXTRA_FADE_OUT_MS, 0L)
+                            fadeAudioProcessor.trackDurationMs = args.getLong(EXTRA_TRACK_DURATION_MS, 0L)
+                            fadeAudioProcessor.currentPositionMs = args.getLong(EXTRA_POSITION_MS, 0L)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
+                }
+            })
+            .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
     override fun onDestroy() {
+        eqManager.release()
         mediaSession?.run {
             player.release()
             release()
         }
+        exoPlayer = null
         mediaSession = null
         super.onDestroy()
     }

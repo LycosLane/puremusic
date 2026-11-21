@@ -1,12 +1,18 @@
 package com.lycoslane.puremusic.core.audio
 
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.lycoslane.puremusic.core.database.PlayHistoryEntity
 import com.lycoslane.puremusic.core.database.PureMusicDao
 import com.lycoslane.puremusic.core.database.TrackEntity
@@ -53,9 +59,12 @@ class PlayerController(
     private val dao: PureMusicDao,
     private val preferences: AppPreferences
 ) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val eqManager = EqualizerManager()
-    private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var pendingTrackStartIndex: Int? = null
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -78,37 +87,51 @@ class PlayerController(
             )
         }
 
-        exoPlayer.addListener(object : Player.Listener {
-            @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _state.update { it.copy(isPlaying = isPlaying) }
-                if (isPlaying) {
-                    eqManager.attachToSession(
-                        exoPlayer.audioSessionId,
-                        _state.value.eqEnabled,
-                        _state.value.eqBandsMb
-                    )
-                }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    onTrackFinished()
-                }
-            }
-        })
+        connectToService()
 
         progressJob = scope.launch {
             while (isActive) {
-                if (exoPlayer.isPlaying) {
-                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                val player = mediaController
+                if (player != null && player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.coerceAtLeast(0L)
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                     checkAndRecordPlayHistory(pos, dur)
                 }
                 delay(400L)
             }
         }
+    }
+
+    private fun connectToService() {
+        val sessionToken = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
+            mediaController = controller
+            controller.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    _state.update { it.copy(isPlaying = isPlaying) }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        onTrackFinished()
+                    }
+                }
+            })
+
+            val s = _state.value
+            sendEqCommand(s.eqEnabled, s.eqBandsMb)
+            applyPlaybackParameters()
+
+            val pendingIdx = pendingTrackStartIndex
+            if (pendingIdx != null) {
+                pendingTrackStartIndex = null
+                startTrackAt(pendingIdx)
+            }
+        }, ContextCompat.getMainExecutor(appContext))
     }
 
     fun updateLibraryPool(tracks: List<TrackEntity>) {
@@ -146,23 +169,43 @@ class PlayerController(
         val q = _state.value.queue
         val track = q.getOrNull(index) ?: return
         loggedCurrentTrackPlay = false
+
+        _state.update {
+            it.copy(
+                currentTrack = track,
+                currentIndex = index,
+                positionMs = 0L,
+                durationMs = track.durationMs
+            )
+        }
+
+        val controller = mediaController
+        if (controller == null) {
+            pendingTrackStartIndex = index
+            return
+        }
+
         val uri = Uri.parse(track.contentUri ?: track.filePath)
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+        track.coverPath?.let { path ->
+            val file = File(path)
+            if (file.exists()) {
+                metadataBuilder.setArtworkUri(Uri.fromFile(file))
+            }
+        }
 
         val builder = MediaItem.Builder()
             .setUri(uri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .build()
-            )
+            .setMediaMetadata(metadataBuilder.build())
 
         if (track.trimStartMs > 0L || track.trimEndMs > 0L) {
             val endMs = if (track.trimEndMs > 0L && track.durationMs > track.trimEndMs) {
                 track.durationMs - track.trimEndMs
             } else {
-                androidx.media3.common.C.TIME_END_OF_SOURCE
+                C.TIME_END_OF_SOURCE
             }
             builder.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
@@ -172,26 +215,32 @@ class PlayerController(
             )
         }
 
-        _state.update { it.copy(currentTrack = track, currentIndex = index, positionMs = 0L, durationMs = track.durationMs) }
-        exoPlayer.setMediaItem(builder.build())
+        sendFadeCommand(track, 0L)
+        controller.setMediaItem(builder.build())
         applyPlaybackParameters()
-        exoPlayer.prepare()
-        exoPlayer.play()
+        controller.prepare()
+        controller.play()
     }
 
     fun togglePlayPause() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+        val controller = mediaController ?: return
+        if (controller.isPlaying) controller.pause() else controller.play()
     }
 
     fun seekBy(deltaMs: Long) {
-        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
-        exoPlayer.seekTo(target)
+        val controller = mediaController ?: return
+        val target = (controller.currentPosition + deltaMs).coerceIn(0L, controller.duration.coerceAtLeast(0L))
+        controller.seekTo(target)
         _state.update { it.copy(positionMs = target) }
+        _state.value.currentTrack?.let { sendFadeCommand(it, target) }
     }
 
     fun seekTo(positionMs: Long) {
-        exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
-        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val controller = mediaController ?: return
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+        _state.value.currentTrack?.let { sendFadeCommand(it, clamped) }
     }
 
     fun nextTrack(userSkipped: Boolean = true) {
@@ -250,7 +299,8 @@ class PlayerController(
 
     fun previousTrack() {
         val s = _state.value
-        if (exoPlayer.currentPosition > 4000L) {
+        val pos = mediaController?.currentPosition ?: s.positionMs
+        if (pos > 4000L) {
             seekTo(0L)
             return
         }
@@ -309,15 +359,36 @@ class PlayerController(
     }
 
     private fun applyPlaybackParameters() {
+        val controller = mediaController ?: return
         val s = _state.value
         val pitchFactor = 2.0.pow(s.pitchSemitones / 12.0).toFloat()
-        exoPlayer.playbackParameters = PlaybackParameters(s.speed, pitchFactor)
+        controller.playbackParameters = PlaybackParameters(s.speed, pitchFactor)
     }
 
     fun updateEqualizer(enabled: Boolean, preset: String, bandsMb: List<Int>) {
         _state.update { it.copy(eqEnabled = enabled, eqPreset = preset, eqBandsMb = bandsMb) }
-        eqManager.applySettings(enabled, bandsMb)
+        sendEqCommand(enabled, bandsMb)
         preferences.update { it.copy(eqEnabled = enabled, eqPreset = preset, eqBandsMb = bandsMb) }
+    }
+
+    private fun sendEqCommand(enabled: Boolean, bandsMb: List<Int>) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putBoolean(PlaybackService.EXTRA_EQ_ENABLED, enabled)
+            putIntArray(PlaybackService.EXTRA_EQ_BANDS, bandsMb.toIntArray())
+        }
+        controller.sendCustomCommand(PlaybackService.CMD_UPDATE_EQ, args)
+    }
+
+    private fun sendFadeCommand(track: TrackEntity, positionMs: Long) {
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putLong(PlaybackService.EXTRA_FADE_IN_MS, track.fadeInMs)
+            putLong(PlaybackService.EXTRA_FADE_OUT_MS, track.fadeOutMs)
+            putLong(PlaybackService.EXTRA_TRACK_DURATION_MS, track.durationMs)
+            putLong(PlaybackService.EXTRA_POSITION_MS, positionMs)
+        }
+        controller.sendCustomCommand(PlaybackService.CMD_UPDATE_FADE, args)
     }
 
     fun updateMoodMix(config: MoodMixConfig) {
@@ -339,6 +410,7 @@ class PlayerController(
             fadeOutMs = fadeOutMs.coerceIn(0L, 10_000L)
         )
         _state.update { it.copy(currentTrack = updated) }
+        sendFadeCommand(updated, mediaController?.currentPosition ?: _state.value.positionMs)
         scope.launch(Dispatchers.IO) { dao.updateTrack(updated) }
     }
 
@@ -360,7 +432,8 @@ class PlayerController(
 
     fun release() {
         progressJob?.cancel()
-        eqManager.release()
-        exoPlayer.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
     }
 }
