@@ -67,4 +67,24 @@ class QueueOperationsTest {
         val updated = QueueOperations.shuffleUpcoming(q, currentIndex = 0, random = Random(0))
         assertEquals(listOf(1L, 3L, 2L), updated.map { it.id })
     }
+
+    @Test
+    fun moveSelectedItemsMovesContiguousAndNonContiguousUpAndDown() {
+        val items = (1L..5L).map { QueueItem(uid = it * 10L, track = track(it)) }
+        // Select uids 20 and 40, move up by 1
+        val movedUp = QueueOperations.moveSelectedItems(items, setOf(20L, 40L), delta = -1)
+        assertEquals(listOf(20L, 10L, 40L, 30L, 50L), movedUp.map { it.uid })
+
+        // Select contiguous block (20, 30) at top? Test moving (10, 20) down by 1
+        val movedDown = QueueOperations.moveSelectedItems(items, setOf(10L, 20L), delta = 1)
+        assertEquals(listOf(30L, 10L, 20L, 40L, 50L), movedDown.map { it.uid })
+    }
+
+    @Test
+    fun moveSelectedAfterCurrentPlacesSelectedRightAfterCurrentTrack() {
+        val items = (1L..5L).map { QueueItem(uid = it, track = track(it)) }
+        // Current index = 1 (uid 2), select uids 1 and 5
+        val updated = QueueOperations.moveSelectedAfterCurrent(items, currentIndex = 1, selectedUids = setOf(1L, 5L))
+        assertEquals(listOf(2L, 1L, 5L, 3L, 4L), updated.map { it.uid })
+    }
 }

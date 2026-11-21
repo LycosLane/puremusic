@@ -123,6 +123,10 @@ class PureMusicViewModel(
         preferences.update { it.copy(folderDisplayMode = mode) }
     }
 
+    fun setShowNextUpPreview(enabled: Boolean) {
+        preferences.update { it.copy(showNextUpPreview = enabled) }
+    }
+
     suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> =
         repository.getTracksForPlaylist(playlistId)
 

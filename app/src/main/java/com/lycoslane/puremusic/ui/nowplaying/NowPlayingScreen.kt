@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -64,10 +65,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lycoslane.puremusic.R
 import com.lycoslane.puremusic.core.audio.EnergyFlow
 import com.lycoslane.puremusic.core.audio.EqPresets
 import com.lycoslane.puremusic.core.audio.LoopMode
@@ -86,6 +89,7 @@ fun NowPlayingScreen(
     onOpenQueue: () -> Unit = {}
 ) {
     val state by viewModel.playerState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val track = state.currentTrack
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
 
@@ -201,6 +205,43 @@ fun NowPlayingScreen(
             }
             IconButton(onClick = { viewModel.playerController.nextTrack(userSkipped = true) }) {
                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+            }
+        }
+
+        // Sneak preview of next track (configurable in Settings)
+        val nextTrack = if (settings.showNextUpPreview) {
+            state.queueItems.getOrNull(state.currentIndex + 1)?.track
+                ?: if (state.loopMode == LoopMode.ALL && state.queueItems.size > 1 && state.currentIndex == state.queueItems.lastIndex) {
+                    state.queueItems.firstOrNull()?.track
+                } else {
+                    null
+                }
+        } else {
+            null
+        }
+        if (nextTrack != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clickable(onClick = onOpenQueue)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                com.lycoslane.puremusic.ui.library.AlbumThumb(
+                    coverPath = nextTrack.coverPath,
+                    modifier = Modifier.size(32.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "${stringResource(R.string.player_up_next)}: ${nextTrack.title} · ${nextTrack.artist}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 

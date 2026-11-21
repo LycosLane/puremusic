@@ -54,4 +54,23 @@
     <string name="save_playlist_confirm_overwrite_body">Replace all %2$d tracks in \'%1$s\' with %3$d tracks?</string>
     <string name="save_playlist_confirm_large_title">Large Playlist</string>
     <string name="save_playlist_confirm_large_body">You are about to save %d tracks into one playlist. Continue?</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_show_next_up">Show \'Up Next\' preview in player</string>
+    <string name="settings_show_next_up_desc">Display a compact preview of the next track above player controls</string>
+    <string name="player_up_next">Up Next</string>
+
+    <string name="queue_remove">Remove</string>
+    <string name="queue_edit_mode">Edit queue</string>
+    <string name="queue_done_editing">Done</string>
+    <string name="queue_selected_count">%d selected</string>
+    <string name="queue_move_next">Play Next</string>
+    <string name="queue_select_all">Select All</string>
+    <string name="queue_clear_selection">Clear</string>
+    <string name="queue_mark_and_above">Mark this &amp; above</string>
+    <string name="queue_mark_and_below">Mark this &amp; below</string>
+    <string name="queue_mark_same_artist">Mark same artist (%s)</string>
+    <string name="queue_mark_same_composer">Mark same composer (%s)</string>
+    <string name="queue_mark_same_album">Mark same album (%s)</string>
+    <string name="queue_delete_all_artist">Remove all by %s</string>
 </resources>

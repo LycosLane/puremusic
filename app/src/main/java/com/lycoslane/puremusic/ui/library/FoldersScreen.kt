@@ -26,6 +26,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,15 +67,26 @@ private fun HierarchicalFoldersBrowser(
     var currentPath by remember { mutableStateOf<List<String>>(emptyList()) }
     var longPressedTrackIndex by remember { mutableStateOf<Int?>(null) }
 
-    BackHandler(enabled = currentPath.isNotEmpty()) {
-        currentPath = currentPath.dropLast(1)
-    }
-
     val segmentedTracks = remember(allTracks) {
         allTracks.map { track ->
             val segs = track.folderPath.trim('/').split('/').filter { it.isNotBlank() }
             segs to track
         }
+    }
+
+    val rootFolders = remember(segmentedTracks) {
+        segmentedTracks.mapNotNull { it.first.firstOrNull() }.distinct()
+    }
+    val minDepth = if (rootFolders.size == 1) 1 else 0
+
+    LaunchedEffect(rootFolders) {
+        if (rootFolders.size == 1 && currentPath.isEmpty()) {
+            currentPath = listOf(rootFolders.first())
+        }
+    }
+
+    BackHandler(enabled = currentPath.size > minDepth) {
+        currentPath = currentPath.dropLast(1)
     }
 
     val tracksUnderCurrent = remember(segmentedTracks, currentPath) {
@@ -111,7 +123,7 @@ private fun HierarchicalFoldersBrowser(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                if (currentPath.isNotEmpty()) {
+                if (currentPath.size > minDepth) {
                     IconButton(onClick = { currentPath = currentPath.dropLast(1) }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }

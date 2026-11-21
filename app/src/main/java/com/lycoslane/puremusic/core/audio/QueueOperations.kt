@@ -89,4 +89,47 @@ object QueueOperations {
         }
         return prefix + shuffled
     }
+
+    fun moveSelectedItems(
+        queue: List<QueueItem>,
+        selectedUids: Set<Long>,
+        delta: Int
+    ): List<QueueItem> {
+        if (selectedUids.isEmpty() || delta == 0 || queue.size < 2) return queue
+        val mutable = queue.toMutableList()
+        if (delta < 0) {
+            for (i in 1 until mutable.size) {
+                if (mutable[i].uid in selectedUids && mutable[i - 1].uid !in selectedUids) {
+                    val tmp = mutable[i - 1]
+                    mutable[i - 1] = mutable[i]
+                    mutable[i] = tmp
+                }
+            }
+        } else {
+            for (i in mutable.lastIndex - 1 downTo 0) {
+                if (mutable[i].uid in selectedUids && mutable[i + 1].uid !in selectedUids) {
+                    val tmp = mutable[i + 1]
+                    mutable[i + 1] = mutable[i]
+                    mutable[i] = tmp
+                }
+            }
+        }
+        return mutable
+    }
+
+    fun moveSelectedAfterCurrent(
+        queue: List<QueueItem>,
+        currentIndex: Int,
+        selectedUids: Set<Long>
+    ): List<QueueItem> {
+        if (selectedUids.isEmpty() || currentIndex !in queue.indices) return queue
+        val currentUid = queue[currentIndex].uid
+        val toMove = queue.filter { it.uid in selectedUids && it.uid != currentUid }
+        if (toMove.isEmpty()) return queue
+        val remaining = queue.filterNot { it.uid in selectedUids && it.uid != currentUid }.toMutableList()
+        val newCurIdx = remaining.indexOfFirst { it.uid == currentUid }
+        if (newCurIdx < 0) return queue
+        remaining.addAll(newCurIdx + 1, toMove)
+        return remaining
+    }
 }

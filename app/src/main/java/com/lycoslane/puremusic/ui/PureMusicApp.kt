@@ -1,12 +1,18 @@
 package com.lycoslane.puremusic.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Folder
@@ -34,8 +40,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.lycoslane.puremusic.R
 import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.ui.components.MiniPlayerBar
@@ -45,7 +58,8 @@ import com.lycoslane.puremusic.ui.library.FoldersScreen
 import com.lycoslane.puremusic.ui.library.ListsScreen
 import com.lycoslane.puremusic.ui.nowplaying.NowPlayingScreen
 import com.lycoslane.puremusic.ui.queue.QueueScreen
-import com.lycoslane.puremusic.ui.settings.SettingsSheetContent
+import com.lycoslane.puremusic.ui.queue.SaveQueueAsPlaylistDialog
+import com.lycoslane.puremusic.ui.settings.SettingsScreen
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import kotlinx.coroutines.launch
 
@@ -70,10 +84,13 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = showQueueScreen) {
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
+    BackHandler(enabled = !showSettings && showQueueScreen) {
         showQueueScreen = false
     }
-    BackHandler(enabled = !showQueueScreen && currentTab != PureMusicTab.NOW_PLAYING) {
+    BackHandler(enabled = !showSettings && !showQueueScreen && currentTab != PureMusicTab.NOW_PLAYING) {
         currentTab = PureMusicTab.NOW_PLAYING
     }
 
@@ -84,6 +101,15 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
         }
     }
 
+    if (showSettings) {
+        SettingsScreen(
+            viewModel = viewModel,
+            onBack = { showSettings = false },
+            onLanguageChanged = onLanguageChanged
+        )
+        return
+    }
+
     val showMiniPlayer = playerState.currentTrack != null &&
         (currentTab != PureMusicTab.NOW_PLAYING || showQueueScreen)
 
@@ -92,7 +118,32 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
         topBar = {
             if (!showQueueScreen) {
                 TopAppBar(
-                    title = { Text(stringResource(currentTab.labelRes)) },
+                    title = {
+                        if (currentTab == PureMusicTab.NOW_PLAYING) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF141022)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                                        contentDescription = stringResource(R.string.app_name),
+                                        modifier = Modifier.size(34.dp).scale(1.35f)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Text(stringResource(currentTab.labelRes))
+                        }
+                    },
                     actions = {
                         if (currentTab == PureMusicTab.ALBUMS) {
                             IconButton(onClick = { viewModel.toggleViewMode() }) {
@@ -103,14 +154,6 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                                         Icons.Rounded.GridView
                                     },
                                     contentDescription = "Toggle Grid/List"
-                                )
-                            }
-                        }
-                        if (playerState.queueItems.isNotEmpty()) {
-                            IconButton(onClick = { showQueueScreen = true }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    contentDescription = stringResource(R.string.queue_title)
                                 )
                             }
                         }
@@ -132,7 +175,9 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                         onOpenNowPlaying = {
                             showQueueScreen = false
                             currentTab = PureMusicTab.NOW_PLAYING
-                        }
+                        },
+                        onOpenQueue = { showQueueScreen = !showQueueScreen },
+                        isQueueOpen = showQueueScreen
                     )
                 }
                 NavigationBar {
@@ -183,16 +228,10 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
 
     if (showSaveQueueDialog) {
         ModalBottomSheet(onDismissRequest = { showSaveQueueDialog = false }) {
-            com.lycoslane.puremusic.ui.queue.SaveQueueAsPlaylistDialog(
+            SaveQueueAsPlaylistDialog(
                 viewModel = viewModel,
                 onDismiss = { showSaveQueueDialog = false }
             )
-        }
-    }
-
-    if (showSettings) {
-        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            SettingsSheetContent(viewModel = viewModel, onLanguageChanged = onLanguageChanged)
         }
     }
 }

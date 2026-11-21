@@ -54,4 +54,23 @@
     <string name="save_playlist_confirm_overwrite_body">Alle %2$d Titel in \'%1$s\' durch %3$d Titel ersetzen?</string>
     <string name="save_playlist_confirm_large_title">Sehr große Playlist</string>
     <string name="save_playlist_confirm_large_body">Du bist dabei, %d Titel in einer Playlist zu speichern. Fortfahren?</string>
+
+    <string name="settings_title">Einstellungen</string>
+    <string name="settings_show_next_up">„Als Nächstes“-Vorschau im Player</string>
+    <string name="settings_show_next_up_desc">Zeigt eine kompakte Vorschau des nächsten Titels im Hauptplayer</string>
+    <string name="player_up_next">Als Nächstes</string>
+
+    <string name="queue_remove">Entfernen</string>
+    <string name="queue_edit_mode">Queue bearbeiten</string>
+    <string name="queue_done_editing">Fertig</string>
+    <string name="queue_selected_count">%d ausgewählt</string>
+    <string name="queue_move_next">Als Nächstes</string>
+    <string name="queue_select_all">Alle</string>
+    <string name="queue_clear_selection">Keine</string>
+    <string name="queue_mark_and_above">Diesen &amp; darüber markieren</string>
+    <string name="queue_mark_and_below">Diesen &amp; darunter markieren</string>
+    <string name="queue_mark_same_artist">Gleicher Künstler (%s)</string>
+    <string name="queue_mark_same_composer">Gleicher Komponist (%s)</string>
+    <string name="queue_mark_same_album">Gleiches Album (%s)</string>
+    <string name="queue_delete_all_artist">Alle von %s entfernen</string>
 </resources>

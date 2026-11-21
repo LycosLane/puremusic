@@ -209,7 +209,7 @@ class PlayerController(
         }
     }
 
-    private fun startTrackAt(index: Int) {
+    private fun startTrackAt(index: Int, autoPlay: Boolean = true) {
         val q = _state.value.queueItems
         val track = q.getOrNull(index)?.track ?: return
         loggedCurrentTrackPlay = false
@@ -270,7 +270,11 @@ class PlayerController(
         controller.setMediaItem(builder.build())
         applyPlaybackParameters()
         controller.prepare()
-        controller.play()
+        if (autoPlay) {
+            controller.play()
+        } else {
+            controller.pause()
+        }
     }
 
     fun togglePlayPause() {
@@ -420,18 +424,76 @@ class PlayerController(
     }
 
     fun removeQueueItem(index: Int) {
+        val uid = _state.value.queueItems.getOrNull(index)?.uid ?: return
+        removeQueueItems(setOf(uid))
+    }
+
+    fun moveSelectedQueueItems(selectedUids: Set<Long>, delta: Int) {
+        if (selectedUids.isEmpty() || delta == 0) return
         _state.update { s ->
-            if (index !in s.queueItems.indices || s.queueItems.size <= 1) return@update s
             val currentUid = s.queueItems.getOrNull(s.currentIndex)?.uid
-            val mutable = s.queueItems.toMutableList()
-            val removed = mutable.removeAt(index)
-            val newCurIdx = if (removed.uid == currentUid) {
-                index.coerceAtMost(mutable.lastIndex)
-            } else {
-                mutable.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
-            }
-            s.copy(queueItems = mutable, currentIndex = newCurIdx)
+            val updated = QueueOperations.moveSelectedItems(s.queueItems, selectedUids, delta)
+            val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+            s.copy(queueItems = updated, currentIndex = newCurIdx)
         }
+    }
+
+    fun moveSelectedQueueItemsToNext(selectedUids: Set<Long>) {
+        if (selectedUids.isEmpty()) return
+        _state.update { s ->
+            val currentUid = s.queueItems.getOrNull(s.currentIndex)?.uid
+            val updated = QueueOperations.moveSelectedAfterCurrent(s.queueItems, s.currentIndex, selectedUids)
+            val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+            s.copy(queueItems = updated, currentIndex = newCurIdx)
+        }
+    }
+
+    fun removeQueueItems(selectedUids: Set<Long>) {
+        if (selectedUids.isEmpty()) return
+        val before = _state.value
+        val currentUid = before.queueItems.getOrNull(before.currentIndex)?.uid
+        val remaining = before.queueItems.filterNot { it.uid in selectedUids }
+        if (remaining.size == before.queueItems.size) return
+
+        if (remaining.isEmpty()) {
+            mediaController?.stop()
+            mediaController?.clearMediaItems()
+            pendingTrackStartIndex = null
+            _state.update {
+                it.copy(
+                    queueItems = emptyList(),
+                    currentTrack = null,
+                    currentIndex = 0,
+                    isPlaying = false,
+                    positionMs = 0L,
+                    durationMs = 0L
+                )
+            }
+            return
+        }
+
+        val currentRemoved = currentUid != null && currentUid in selectedUids
+        val newCurIdx = if (currentRemoved) {
+            before.currentIndex.coerceAtMost(remaining.lastIndex)
+        } else {
+            remaining.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+        }
+
+        _state.update { s ->
+            s.copy(queueItems = remaining, currentIndex = newCurIdx)
+        }
+
+        if (currentRemoved) {
+            startTrackAt(newCurIdx, autoPlay = before.isPlaying)
+        }
+    }
+
+    fun removeQueueItemsByArtist(artist: String) {
+        val uids = _state.value.queueItems
+            .filter { it.track.artist.equals(artist, ignoreCase = true) }
+            .map { it.uid }
+            .toSet()
+        removeQueueItems(uids)
     }
 
     fun setSpeedAndPitch(speed: Float, pitchSemitones: Int) {
