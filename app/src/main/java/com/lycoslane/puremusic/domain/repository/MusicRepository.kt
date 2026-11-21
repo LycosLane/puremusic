@@ -78,7 +78,8 @@ class MusicRepository(
         var finalTrack = updated
         if (coverBytes != null) {
             val coversDir = File(context.cacheDir, "covers").apply { mkdirs() }
-            val coverFile = File(coversDir, "${updated.albumArtist.ifBlank { updated.artist }}_${updated.album}".hashCode() + ".jpg")
+            val coverKey = "${updated.albumArtist.ifBlank { updated.artist }}_${updated.album}".hashCode()
+            val coverFile = File(coversDir, "$coverKey.jpg")
             coverFile.writeBytes(coverBytes)
             finalTrack = updated.copy(coverPath = coverFile.absolutePath)
         }
