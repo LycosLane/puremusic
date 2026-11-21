@@ -46,6 +46,16 @@ class PureMusicViewModel(
     val savedPlaylists: StateFlow<List<com.lycoslane.puremusic.core.database.PlaylistEntity>> = repository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val savedPlaylistsWithCount: StateFlow<List<com.lycoslane.puremusic.core.database.PlaylistWithCount>> =
+        repository.observePlaylistsWithCount()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _todayPlayedTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
+    val todayPlayedTracks: StateFlow<List<TrackEntity>> = _todayPlayedTracks.asStateFlow()
+
+    private val _recentHistoryTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
+    val recentHistoryTracks: StateFlow<List<TrackEntity>> = _recentHistoryTracks.asStateFlow()
+
     val playerState: StateFlow<PlayerState> = playerController.state
 
     private val _artistRole = MutableStateFlow(ArtistRole.ARTIST)
@@ -138,6 +148,13 @@ class PureMusicViewModel(
         }
     }
 
+    fun refreshHistorySnapshots() {
+        viewModelScope.launch {
+            _todayPlayedTracks.value = repository.getTracksPlayedToday()
+            _recentHistoryTracks.value = repository.getLastPlayedTracks(50)
+        }
+    }
+
     fun saveCurrentQueueAsPlaylist(name: String) {
         val q = playerState.value.queue
         if (q.isEmpty()) return
@@ -153,11 +170,37 @@ class PureMusicViewModel(
         }
     }
 
-    fun playSavedPlaylist(playlistId: Long) {
+    fun overwriteExistingPlaylist(playlistId: Long, name: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            repository.overwritePlaylist(playlistId, tracks)
+            _statusMessage.value = "Updated '$name' (${tracks.size} tracks)"
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            repository.deletePlaylist(playlistId)
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, newName: String) {
+        viewModelScope.launch {
+            repository.renamePlaylist(playlistId, newName)
+        }
+    }
+
+    fun playSavedPlaylist(playlistId: Long, playlistName: String? = null, shuffle: Boolean = false) {
         viewModelScope.launch {
             val tracks = repository.getTracksForPlaylist(playlistId)
             if (tracks.isNotEmpty()) {
-                playerController.playQueue(tracks, 0)
+                playerController.playQueue(
+                    tracks = tracks,
+                    startIndex = 0,
+                    shuffleQueue = shuffle,
+                    sourcePlaylistId = playlistId,
+                    sourcePlaylistName = playlistName
+                )
             }
         }
     }

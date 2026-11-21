@@ -30,8 +30,24 @@ class MusicRepository(
 
     fun observePlaylists() = dao.observePlaylists()
 
+    fun observePlaylistsWithCount() = dao.observePlaylistsWithCount()
+
     suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> = withContext(Dispatchers.IO) {
         dao.getTracksForPlaylist(playlistId)
+    }
+
+    suspend fun getTracksPlayedToday(): List<TrackEntity> = withContext(Dispatchers.IO) {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        dao.getTracksPlayedSince(cal.timeInMillis)
+    }
+
+    suspend fun getLastPlayedTracks(limit: Int): List<TrackEntity> = withContext(Dispatchers.IO) {
+        dao.getLastPlayedTracks(limit).reversed()
     }
 
     suspend fun saveQueueAsPlaylist(name: String, tracks: List<TrackEntity>): Long = withContext(Dispatchers.IO) {
@@ -52,6 +68,28 @@ class MusicRepository(
         }
         dao.insertPlaylistTracks(refs)
         playlistId
+    }
+
+    suspend fun overwritePlaylist(playlistId: Long, tracks: List<TrackEntity>) = withContext(Dispatchers.IO) {
+        val refs = tracks.mapIndexed { idx, track ->
+            com.lycoslane.puremusic.core.database.PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackId = track.id,
+                position = idx
+            )
+        }
+        dao.replacePlaylistTracks(playlistId, refs)
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
+        dao.deletePlaylistById(playlistId)
+    }
+
+    suspend fun renamePlaylist(playlistId: Long, newName: String) = withContext(Dispatchers.IO) {
+        val clean = newName.trim()
+        if (clean.isNotBlank()) {
+            dao.renamePlaylist(playlistId, clean)
+        }
     }
 
     suspend fun scanDirectories(rootTreeUris: Set<String>): Int = withContext(Dispatchers.IO) {

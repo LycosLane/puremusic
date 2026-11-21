@@ -174,13 +174,10 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
     }
 
     if (showSaveQueueDialog) {
-        // Temporary quick-save fallback until Phase 4 replaces with SaveQueueAsPlaylistDialog
         ModalBottomSheet(onDismissRequest = { showSaveQueueDialog = false }) {
-            com.lycoslane.puremusic.ui.queue.QuickSaveQueueFallback(
-                onSave = { name ->
-                    viewModel.saveCurrentQueueAsPlaylist(name)
-                    showSaveQueueDialog = false
-                }
+            com.lycoslane.puremusic.ui.queue.SaveQueueAsPlaylistDialog(
+                viewModel = viewModel,
+                onDismiss = { showSaveQueueDialog = false }
             )
         }
     }

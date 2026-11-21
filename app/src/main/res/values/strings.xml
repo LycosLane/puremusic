@@ -37,4 +37,21 @@
     <string name="queue_repeat_all">All</string>
     <string name="queue_save_as_playlist">Save queue as new playlist</string>
     <string name="queue_shuffled_count">Shuffled %d upcoming tracks</string>
+
+    <string name="save_playlist_what">What would you like to save?</string>
+    <string name="save_scope_all_queue">All in queue (%d)</string>
+    <string name="save_scope_upcoming">Current &amp; upcoming (%d)</string>
+    <string name="save_scope_next_x">Next %1$d upcoming (%2$d)</string>
+    <string name="save_scope_session">Current session (%d)</string>
+    <string name="save_scope_today">Played today (%d)</string>
+    <string name="save_scope_last_x">Last %1$d played (%2$d)</string>
+    <string name="save_playlist_name_hint">Playlist name</string>
+    <string name="save_playlist_existing">Existing playlists (tap to prefill name)</string>
+    <string name="save_playlist_action_save">Save New</string>
+    <string name="save_playlist_action_overwrite">Overwrite</string>
+    <string name="save_playlist_confirm_overwrite_title">Overwrite Playlist?</string>
+    <string name="save_playlist_confirm_overwrite_shorter">Playlist \'%1$s\' currently has %2$d tracks. Replacing it with %3$d tracks will remove %4$d tracks.</string>
+    <string name="save_playlist_confirm_overwrite_body">Replace all %2$d tracks in \'%1$s\' with %3$d tracks?</string>
+    <string name="save_playlist_confirm_large_title">Large Playlist</string>
+    <string name="save_playlist_confirm_large_body">You are about to save %d tracks into one playlist. Continue?</string>
 </resources>

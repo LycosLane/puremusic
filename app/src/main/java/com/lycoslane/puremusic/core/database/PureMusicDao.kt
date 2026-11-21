@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -44,6 +45,15 @@ interface PureMusicDao {
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
     @Query("""
+        SELECT p.id, p.name, p.isSmart, p.createdAtMs, COUNT(pt.trackId) AS trackCount
+        FROM playlists p
+        LEFT JOIN playlist_tracks pt ON p.id = pt.playlistId
+        GROUP BY p.id
+        ORDER BY p.createdAtMs DESC
+    """)
+    fun observePlaylistsWithCount(): Flow<List<PlaylistWithCount>>
+
+    @Query("""
         SELECT t.* FROM tracks t
         INNER JOIN playlist_tracks pt ON t.id = pt.trackId
         WHERE pt.playlistId = :playlistId
@@ -51,12 +61,51 @@ interface PureMusicDao {
     """)
     suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity>
 
+    @Query("""
+        SELECT t.* FROM tracks t
+        INNER JOIN play_history h ON t.id = h.trackId
+        WHERE h.playedAtMs >= :sinceMs
+        ORDER BY h.playedAtMs ASC
+    """)
+    suspend fun getTracksPlayedSince(sinceMs: Long): List<TrackEntity>
+
+    @Query("""
+        SELECT t.* FROM tracks t
+        INNER JOIN play_history h ON t.id = h.trackId
+        ORDER BY h.playedAtMs DESC
+        LIMIT :limit
+    """)
+    suspend fun getLastPlayedTracks(limit: Int): List<TrackEntity>
+
     @Insert
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistTracks(refs: List<PlaylistTrackCrossRef>)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun deletePlaylistTracks(playlistId: Long)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylistById(playlistId: Long)
+
+    @Query("UPDATE playlists SET name = :newName WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, newName: String)
+
+    @Transaction
+    suspend fun replacePlaylistTracks(playlistId: Long, refs: List<PlaylistTrackCrossRef>) {
+        deletePlaylistTracks(playlistId)
+        insertPlaylistTracks(refs)
+    }
 }
+
+data class PlaylistWithCount(
+    val id: Long,
+    val name: String,
+    val isSmart: Boolean,
+    val createdAtMs: Long,
+    val trackCount: Int
+)
 
 data class FileFingerprint(
     val filePath: String,

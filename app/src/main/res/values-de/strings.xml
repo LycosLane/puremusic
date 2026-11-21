@@ -37,4 +37,21 @@
     <string name="queue_repeat_all">Alle</string>
     <string name="queue_save_as_playlist">Queue als neue Playlist speichern</string>
     <string name="queue_shuffled_count">%d kommende Titel gemischt</string>
+
+    <string name="save_playlist_what">Was möchtest du speichern?</string>
+    <string name="save_scope_all_queue">Alle in der Queue (%d)</string>
+    <string name="save_scope_upcoming">Aktueller &amp; kommende (%d)</string>
+    <string name="save_scope_next_x">Nächste %1$d kommende (%2$d)</string>
+    <string name="save_scope_session">Aktuelle Session (%d)</string>
+    <string name="save_scope_today">Heute gehört (%d)</string>
+    <string name="save_scope_last_x">Letzte %1$d gehörte (%2$d)</string>
+    <string name="save_playlist_name_hint">Playlist-Name</string>
+    <string name="save_playlist_existing">Vorhandene Playlists (Tippen füllt Namen aus)</string>
+    <string name="save_playlist_action_save">Neu speichern</string>
+    <string name="save_playlist_action_overwrite">Überschreiben</string>
+    <string name="save_playlist_confirm_overwrite_title">Playlist überschreiben?</string>
+    <string name="save_playlist_confirm_overwrite_shorter">Die Playlist \'%1$s\' hat aktuell %2$d Titel. Durch das Ersetzen mit %3$d Titeln gehen %4$d Titel verloren.</string>
+    <string name="save_playlist_confirm_overwrite_body">Alle %2$d Titel in \'%1$s\' durch %3$d Titel ersetzen?</string>
+    <string name="save_playlist_confirm_large_title">Sehr große Playlist</string>
+    <string name="save_playlist_confirm_large_body">Du bist dabei, %d Titel in einer Playlist zu speichern. Fortfahren?</string>
 </resources>

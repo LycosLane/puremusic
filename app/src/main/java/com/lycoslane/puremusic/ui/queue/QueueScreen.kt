@@ -277,32 +277,3 @@ fun QueueScreen(
         }
     }
 }
-
-@Composable
-fun QuickSaveQueueFallback(onSave: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.queue_save_as_playlist),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            placeholder = { Text("Playlist name...") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { onSave(name) },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(stringResource(R.string.queue_save_as_playlist))
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-    }
-}
