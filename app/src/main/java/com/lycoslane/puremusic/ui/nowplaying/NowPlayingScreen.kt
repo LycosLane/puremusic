@@ -488,6 +488,21 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
             valueRange = 0.5f..2.0f
         )
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Skip Intro/Outro Silence", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+                Text("Only trims silence at track start & end", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = state.skipIntroOutroSilence,
+                onCheckedChange = { viewModel.playerController.setSkipIntroOutroSilence(it) }
+            )
+        }
+
         // Non-Destructive Trim & Fade
         if (track != null) {
             Text("Non-Destructive Trim & Fade", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

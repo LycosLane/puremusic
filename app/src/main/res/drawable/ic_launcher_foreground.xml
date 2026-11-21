@@ -24,19 +24,19 @@
             <path android:fillColor="#A78BFA" android:fillAlpha="0.88" android:pathData="M 403,101 h 0 a 15,15 0 0 1 15,15 v 280 a 15,15 0 0 1 -15,15 h 0 a 15,15 0 0 1 -15,-15 v -280 a 15,15 0 0 1 15,-15 z"/>
             <path android:fillColor="#86EFAC" android:fillAlpha="0.88" android:pathData="M 445,181 h 0 a 15,15 0 0 1 15,15 v 120 a 15,15 0 0 1 -15,15 h 0 a 15,15 0 0 1 -15,-15 v -120 a 15,15 0 0 1 15,-15 z"/>
 
-            <!-- Vinyl Disc Behind Fedora -->
+            <!-- Vinyl Disc Behind Fedora (r=186) -->
             <path
                 android:fillColor="#2B1B4D"
                 android:strokeColor="#4ADE80"
                 android:strokeWidth="14"
-                android:pathData="M 256,56 A 200,200 0 1,0 256,456 A 200,200 0 1,0 256,56 Z"/>
+                android:pathData="M 256,70 A 186,186 0 1,0 256,442 A 186,186 0 1,0 256,70 Z"/>
             <path
                 android:strokeColor="#C4B5FD"
                 android:strokeAlpha="0.45"
                 android:strokeWidth="5"
-                android:pathData="M 256,96 A 160,160 0 1,0 256,416 A 160,160 0 1,0 256,96 Z"/>
+                android:pathData="M 256,108 A 148,148 0 1,0 256,404 A 148,148 0 1,0 256,108 Z"/>
 
-            <!-- Unified Master Fedora (1.22x) + Headphone Earcups -->
+            <!-- Unified Master Fedora (1.22x) + Headphone Earcups + Solid Cutout & Outer Wings -->
             <group
                 android:translateX="256"
                 android:translateY="248"
@@ -49,22 +49,27 @@
                     <group
                         android:translateX="-256"
                         android:translateY="-264">
-                        <!-- Cutout Border -->
+                        <!-- Solid #101216 Backing & Cutout Border -->
+                        <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 92,315 L 186,315 L 186,368 L 122,368 Q 106,340 92,315 Z"/>
+                        <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 420,315 L 326,315 L 326,368 L 390,368 Q 406,340 420,315 Z"/>
                         <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 144,330 h 20 a 22,22 0 0 1 22,22 v 30 a 22,22 0 0 1 -22,22 h -20 a 22,22 0 0 1 -22,-22 v -30 a 22,22 0 0 1 22,-22 z"/>
                         <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 348,330 h 20 a 22,22 0 0 1 22,22 v 30 a 22,22 0 0 1 -22,22 h -20 a 22,22 0 0 1 -22,-22 v -30 a 22,22 0 0 1 22,-22 z"/>
                         <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 162,252 L 186,162 L 208,150 L 256,196 L 304,150 L 326,162 L 350,252 Q 256,264 162,252 Z"/>
+                        <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 220,154 L 256,165 L 292,154 L 256,186 Z"/>
+                        <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 159,264 Q 232,273 300,269 L 305,305 Q 234,310 151,300 Z"/>
+                        <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 315,268 Q 334,266 353,264 L 361,300 Q 342,303 320,305 Z"/>
                         <path android:fillColor="#101216" android:strokeColor="#101216" android:strokeWidth="24" android:strokeLineJoin="round" android:pathData="M 86,312 L 150,312 Q 256,326 362,312 L 426,312 C 394,362 330,384 256,384 C 182,384 118,362 86,312 Z"/>
 
                         <!-- Earcups -->
                         <path android:fillColor="#7C3AED" android:pathData="M 144,330 h 20 a 22,22 0 0 1 22,22 v 30 a 22,22 0 0 1 -22,22 h -20 a 22,22 0 0 1 -22,-22 v -30 a 22,22 0 0 1 22,-22 z"/>
                         <path android:fillColor="#4ADE80" android:pathData="M 348,330 h 20 a 22,22 0 0 1 22,22 v 30 a 22,22 0 0 1 -22,22 h -20 a 22,22 0 0 1 -22,-22 v -30 a 22,22 0 0 1 22,-22 z"/>
 
-                        <!-- Fedora Crown, Band & Brim with bottom #101216 separation stroke -->
+                        <!-- Fedora Crown, Band & Brim -->
                         <path android:fillColor="#FFFFFF" android:pathData="M 162,252 L 186,162 L 208,150 L 256,196 L 304,150 L 326,162 L 350,252 Q 256,264 162,252 Z"/>
                         <path android:fillColor="#FFFFFF" android:pathData="M 220,154 L 256,165 L 292,154 L 256,186 Z"/>
                         <path android:fillColor="#7C3AED" android:pathData="M 159,264 Q 232,273 300,269 L 305,305 Q 234,310 151,300 Z"/>
                         <path android:fillColor="#4ADE80" android:pathData="M 315,268 Q 334,266 353,264 L 361,300 Q 342,303 320,305 Z"/>
-                        <path android:fillColor="#FFFFFF" android:strokeColor="#101216" android:strokeWidth="10" android:strokeLineJoin="round" android:pathData="M 86,312 L 150,312 Q 256,326 362,312 L 426,312 C 394,362 330,384 256,384 C 182,384 118,362 86,312 Z"/>
+                        <path android:fillColor="#FFFFFF" android:pathData="M 86,312 L 150,312 Q 256,326 362,312 L 426,312 C 394,362 330,384 256,384 C 182,384 118,362 86,312 Z"/>
                     </group>
                 </group>
             </group>

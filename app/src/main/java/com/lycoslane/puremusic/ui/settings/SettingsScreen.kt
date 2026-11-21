@@ -43,6 +43,7 @@ import com.lycoslane.puremusic.core.preferences.LocaleHelper
 import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.ui.theme.PureAccent
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> Unit) {
@@ -163,6 +164,41 @@ fun SettingsSheetContent(viewModel: PureMusicViewModel, onLanguageChanged: (Stri
                         .border(if (selected) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
                         .clickable { viewModel.setAccent(accent) }
                 )
+            }
+        }
+
+        // JSON Backup & Restore
+        Text("Backup & Restore", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val allTracks by viewModel.allTracks.collectAsState()
+        val exportLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/json")
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    com.lycoslane.puremusic.domain.repository.BackupManager.exportBackupJson(
+                        context, uri, viewModel.preferences, allTracks
+                    )
+                }
+            }
+        }
+        val importLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    com.lycoslane.puremusic.domain.repository.BackupManager.importBackupJson(
+                        context, uri, viewModel.preferences
+                    )
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { exportLauncher.launch("puremusic-backup.json") }, modifier = Modifier.weight(1f)) {
+                Text("Export JSON")
+            }
+            OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json")) }, modifier = Modifier.weight(1f)) {
+                Text("Import JSON")
             }
         }
 

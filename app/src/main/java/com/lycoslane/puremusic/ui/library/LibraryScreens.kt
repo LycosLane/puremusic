@@ -323,6 +323,11 @@ fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit)
             Text("Smart Playlists", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         item {
+            val allTracks by viewModel.allTracks.collectAsState()
+            val forgotten = remember(allTracks) {
+                val sixMonthsAgo = System.currentTimeMillis() - (180L * 86_400_000L)
+                allTracks.filter { it.playCount >= 5 && it.lastPlayedAtMs in 1 until sixMonthsAgo }
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = false,
@@ -338,7 +343,15 @@ fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit)
                         viewModel.playerController.playQueue(recent, 0)
                         onNavigateNowPlaying()
                     },
-                    label = { Text("Recently Added (${recent.size})") }
+                    label = { Text("Recent (${recent.size})") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.playerController.playQueue(forgotten, 0)
+                        onNavigateNowPlaying()
+                    },
+                    label = { Text("Forgotten (${forgotten.size})") }
                 )
             }
         }
@@ -408,6 +421,35 @@ fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit)
                 onValueChange = { v -> viewModel.updateSimilarCriteria { it.copy(targetBpm = v.roundToInt()) } },
                 valueRange = 60f..180f
             )
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = criteria.filterByYearRange,
+                    onCheckedChange = { checked -> viewModel.updateSimilarCriteria { it.copy(filterByYearRange = checked) } }
+                )
+                Text("Era / Year Range (${criteria.minYear}–${criteria.maxYear})")
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "80s" to (1980 to 1989),
+                    "90s" to (1990 to 1999),
+                    "00s" to (2000 to 2009),
+                    "2020s" to (2020 to 2026)
+                ).forEach { (label, range) ->
+                    val selected = criteria.filterByYearRange && criteria.minYear == range.first && criteria.maxYear == range.second
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            viewModel.updateSimilarCriteria {
+                                it.copy(filterByYearRange = true, minYear = range.first, maxYear = range.second)
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
         }
 
         itemsIndexed(matches) { idx, track ->

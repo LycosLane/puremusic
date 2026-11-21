@@ -325,6 +325,11 @@ class PlayerController(
         preferences.update { it.copy(moodMix = config) }
     }
 
+    fun setSkipIntroOutroSilence(enabled: Boolean) {
+        _state.update { it.copy(skipIntroOutroSilence = enabled) }
+        preferences.update { it.copy(skipIntroOutroSilence = enabled) }
+    }
+
     fun updateTrackTrimFade(trimStartMs: Long, trimEndMs: Long, fadeInMs: Long, fadeOutMs: Long) {
         val cur = _state.value.currentTrack ?: return
         val updated = cur.copy(
