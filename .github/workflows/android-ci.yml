@@ -81,10 +81,11 @@ jobs:
         run: rm -f app/release-keystore.jks key.properties
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && env.KEYSTORE_BASE64 != ''
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             app/build/outputs/apk/release/PureMusic-*.apk
+            app/build/outputs/apk/debug/PureMusic-*.apk
