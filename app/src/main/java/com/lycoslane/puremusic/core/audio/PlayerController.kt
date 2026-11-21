@@ -115,7 +115,12 @@ class PlayerController(
         allLibraryTracks = tracks
     }
 
-    fun playQueue(tracks: List<TrackEntity>, startIndex: Int = 0, shuffleQueue: Boolean = false) {
+    fun playQueue(
+        tracks: List<TrackEntity>,
+        startIndex: Int = 0,
+        shuffleQueue: Boolean = false,
+        loopMode: LoopMode? = null
+    ) {
         if (tracks.isEmpty()) return
         val working = if (shuffleQueue) tracks.shuffled() else tracks
         val idx = startIndex.coerceIn(0, working.lastIndex)
@@ -123,10 +128,18 @@ class PlayerController(
             it.copy(
                 queue = working,
                 currentIndex = idx,
-                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else it.shuffleMode
+                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else it.shuffleMode,
+                loopMode = loopMode ?: it.loopMode
             )
         }
         startTrackAt(idx)
+    }
+
+    fun appendToQueue(tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        val wasEmpty = _state.value.queue.isEmpty()
+        _state.update { it.copy(queue = it.queue + tracks) }
+        if (wasEmpty) startTrackAt(0)
     }
 
     private fun startTrackAt(index: Int) {

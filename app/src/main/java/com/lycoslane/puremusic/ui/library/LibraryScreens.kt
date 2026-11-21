@@ -141,10 +141,18 @@ fun FoldersScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Uni
             }
         } else {
             val folderTracks = groupedByFolder[selectedFolder].orEmpty()
-            TrackListContent(folderTracks) { index ->
-                viewModel.playerController.playQueue(folderTracks, index)
-                onNavigateNowPlaying()
-            }
+            PlaylistActionBar(
+                tracks = folderTracks,
+                viewModel = viewModel,
+                onNavigateNowPlaying = onNavigateNowPlaying,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            HorizontalDivider()
+            TrackListContent(
+                tracks = folderTracks,
+                viewModel = viewModel,
+                onNavigateNowPlaying = onNavigateNowPlaying
+            )
         }
     }
 }
@@ -308,6 +316,7 @@ fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit)
     val savedPlaylists by viewModel.savedPlaylists.collectAsState()
     val criteria by viewModel.similarCriteria.collectAsState()
     val matches by viewModel.similarResults.collectAsState()
+    var longPressedMatchIndex by remember { mutableStateOf<Int?>(null) }
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
