@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">PureMusic</string>
+
+    <string name="accent_amber">Bernstein</string>
+    <string name="accent_teal">Petrol</string>
+    <string name="accent_indigo">Indigo</string>
+    <string name="accent_green">Grün</string>
+    <string name="accent_coral">Koralle</string>
+    <string name="accent_violet">Violett</string>
+
+    <string name="nav_now_playing">Aktuell</string>
+    <string name="nav_folders">Ordner</string>
+    <string name="nav_artists">Künstler</string>
+    <string name="nav_albums">Alben</string>
+    <string name="nav_lists">Listen</string>
+
+    <string name="artist_role_artist">Künstler</string>
+    <string name="artist_role_album_artist">Album-Künstler</string>
+    <string name="artist_role_composer">Komponist</string>
+
+    <string name="mood_mix_title">Persönlicher Mood Mix</string>
+    <string name="mood_mix_familiar">Kenne ich</string>
+    <string name="mood_mix_balanced">Ausgewogen</string>
+    <string name="mood_mix_surprise">Überrasch mich</string>
+    <string name="energy_ramp_up">Steigend</string>
+    <string name="energy_steady">Gleichmäßig</string>
+    <string name="energy_cool_down">Beruhigend</string>
+
+    <string name="shuffle_off">Shuffle: Aus</string>
+    <string name="shuffle_dynamic">Dynamischer Shuffle</string>
+    <string name="shuffle_queue">Shuffle-Queue</string>
+</resources>
