@@ -77,6 +77,7 @@ class PlayerController(
         }
 
         exoPlayer.addListener(object : Player.Listener {
+            @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) {
