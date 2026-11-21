@@ -1,13 +1,8 @@
-## PureMusic v0.2.0 - Background Playback, Full-Screen Queue & Audio/Security Hardening
+## PureMusic v0.2.1 - Queue Edit Mode, Swipe-to-Remove, Full-Screen Settings & UI Polish
 
 ### What's Changed
-* **Reliable Background Playback & Lockscreen Controls:** Bound `PlayerController` to `PlaybackService` (`MediaSessionService`) via `MediaController` with `WAKE_MODE_LOCAL`, audio focus management, and hardware/Bluetooth Next & Previous support.
-* **Full-Screen Queue & Persistent Mini-Player:** Replaced the small queue bottom sheet with a dedicated full-screen Queue view and a persistent `MiniPlayerBar` across all library tabs and the Queue view.
-* **Repeat All, Repeat X Highlighting & Shuffle Queue Fix:** Added `Repeat All` (finished tracks move to the end of the queue without removal), visual highlighting for the active `Repeat 5 / 10 / 20` loop window, and guaranteed visible upcoming order changes on `Shuffle Queue`.
-* **Save Queue as New Playlist Workflow:** Added a compact save dialog with scope selection (all in queue, current & upcoming, next X upcoming, current session, played today, last X played), tap-to-prefill from existing playlists, and overwrite confirmation with track-loss protection.
-* **Hierarchical Folder Navigation & Lists Overhaul:** Folders now navigate layer-by-layer by default (with a Settings switch for `Show All Subfolders`). `Lists` now highlights **My Playlists** (with track counts, detail view, rename, and delete confirmation) and moves Smart Playlists and the Similar Songs Generator into dedicated detail pages.
-* **Audio, Tagging & Security Hardening:**
-  * Wired `FadeAudioProcessor` and Intro/Outro-only silence skipping directly into `PlaybackService`, and switched speed/pitch shifting to software `SonicAudioProcessor` with decoupled seekbar scrubbing for stutter-free adjustments.
-  * Fixed database rescanning to update existing tracks in-place without resetting track IDs, play history, or playlist memberships.
-  * Hardened `DirectTagWriter` to guard `.mp3` files and preserve existing untouched ID3 frames (including embedded cover art `APIC` and lyrics `USLT`).
-  * Added caller UID verification on `PlaybackService`, HTTPS/host validation and bounded stream limits on metadata downloads, and async `LruCache` cover art decoding.
+* **Queue Edit Mode & Multi-Select:** Added a dedicated Edit mode in the Queue view (switchable via Edit icon or long-press) with multi-selection, batch Move Up / Move Down / Play Next / Delete actions, and a long-press Quick Menu (mark this & above, mark this & below, mark same artist/composer/album, or remove all by artist).
+* **Swipe-to-Remove with Resistance:** Replaced the accidental `X` delete button in Queue Play/View mode with an explicit end-to-start swipe gesture (45% width threshold, haptic feedback, and clear "Remove" indicator).
+* **Thumbnails Everywhere & Up-Next Preview:** Added album artwork thumbnails to Queue items and track rows in folders/playlists, plus an optional "Up Next" sneak-preview bar above player controls (configurable in Settings).
+* **Full-Screen Settings & Branded Header:** Converted Settings from a bottom sheet into a full-screen page with Back navigation, replaced the "Now" top bar title with the PureMusic logo and app name, and moved the Queue shortcut button into the persistent `MiniPlayerBar`.
+* **Smart Single-Folder Entry:** Hierarchical folder browsing now enters directly into the folder contents when only one root folder is configured.
