@@ -42,63 +42,271 @@ data class GenreCoord(
     val intensity: Float
 )
 
+data class GenreProfile(
+    val families: Set<StyleFamily>,
+    val primaryFamily: StyleFamily,
+    val intensity: Float,
+    val unknownTokens: Set<String> = emptySet()
+)
+
+private data class GenreRule(
+    val keywords: List<String>,
+    val coord: GenreCoord,
+    val wordBoundaryKeywords: Set<String> = emptySet()
+)
+
 /**
  * Offline 2D Personal Mood Mix engine.
- * Maps genres and BPM onto a 2D (StyleFamily, Intensity) space with slow DJ energy trajectories,
- * normalized album-series similarity, isolated island protection (Kids/Spoken/Classical), and skip feedback.
+ * Maps genres (including ID3v1 codes and multi-genre tags) and BPM onto a 2D (StyleFamily, Intensity)
+ * space with slow DJ energy trajectories, normalized album-series similarity, artist-based untagged
+ * fallback (no folder-sibling inference), isolated island protection, and skip feedback.
  */
 object MoodMixEngine {
 
-    private val genreRules: List<Pair<List<String>, GenreCoord>> = listOf(
+    // Standard ID3v1 + Winamp 1.91 numeric genre codes found in raw MP3 tags.
+    private val id3v1GenreMap: Map<Int, String> = mapOf(
+        0 to "Blues",
+        1 to "Classic Rock",
+        2 to "Country",
+        3 to "Dance",
+        4 to "Disco",
+        5 to "Funk",
+        6 to "Grunge",
+        7 to "Hip-Hop",
+        8 to "Jazz",
+        9 to "Metal",
+        10 to "New Age",
+        11 to "Oldies",
+        13 to "Pop",
+        14 to "R&B",
+        15 to "Rap",
+        16 to "Reggae",
+        17 to "Rock",
+        18 to "Techno",
+        19 to "Industrial",
+        20 to "Alternative",
+        21 to "Ska",
+        22 to "Death Metal",
+        23 to "Pranks",
+        24 to "Soundtrack",
+        25 to "Euro-Techno",
+        26 to "Ambient",
+        27 to "Trip-Hop",
+        28 to "Vocal",
+        29 to "Jazz+Funk",
+        30 to "Fusion",
+        31 to "Trance",
+        32 to "Classical",
+        33 to "Instrumental",
+        34 to "Acid",
+        35 to "House",
+        36 to "Game",
+        37 to "Sound Clip",
+        38 to "Gospel",
+        39 to "Noise",
+        40 to "AlternRock",
+        41 to "Bass",
+        42 to "Soul",
+        43 to "Punk",
+        44 to "Space",
+        45 to "Meditative",
+        46 to "Instrumental Pop",
+        47 to "Instrumental Rock",
+        48 to "Ethnic",
+        49 to "Gothic",
+        50 to "Darkwave",
+        51 to "Techno-Industrial",
+        52 to "Electronic",
+        53 to "Pop-Folk",
+        54 to "Eurodance",
+        55 to "Dream",
+        56 to "Southern Rock",
+        57 to "Comedy",
+        58 to "Cult",
+        59 to "Gangsta",
+        60 to "Top 40",
+        61 to "Christian Rap",
+        62 to "Pop/Funk",
+        63 to "Jungle",
+        64 to "Native American",
+        65 to "Cabaret",
+        66 to "New Wave",
+        67 to "Psychedelic",
+        68 to "Rave",
+        69 to "Showtunes",
+        70 to "Trailer",
+        71 to "Lo-Fi",
+        72 to "Tribal",
+        73 to "Acid Punk",
+        74 to "Acid Jazz",
+        75 to "Polka",
+        76 to "Retro",
+        77 to "Musical",
+        78 to "Rock & Roll",
+        79 to "Hard Rock",
+        80 to "Folk",
+        81 to "Folk-Rock",
+        82 to "National Folk",
+        83 to "Swing",
+        84 to "Fusion",
+        85 to "Bebop",
+        86 to "Latin",
+        87 to "Revival",
+        88 to "Celtic",
+        89 to "Bluegrass",
+        90 to "Avantgarde",
+        91 to "Gothic Rock",
+        92 to "Progressive Rock",
+        93 to "Psychedelic Rock",
+        94 to "Symphonic Rock",
+        95 to "Slow Rock",
+        96 to "Big Band",
+        97 to "Chorus",
+        98 to "Easy Listening",
+        99 to "Acoustic",
+        100 to "Humour",
+        101 to "Speech",
+        102 to "Chanson",
+        103 to "Opera",
+        104 to "Chamber Music",
+        105 to "Sonata",
+        106 to "Symphony",
+        107 to "Booty Bass",
+        110 to "Satire",
+        111 to "Slow Jam",
+        112 to "Club",
+        113 to "Tango",
+        114 to "Samba",
+        115 to "Folklore",
+        116 to "Ballad",
+        117 to "Power Ballad",
+        118 to "Rhythmic Soul",
+        119 to "Freestyle",
+        120 to "Duet",
+        121 to "Punk Rock",
+        122 to "Drum Solo",
+        123 to "A Cappella",
+        124 to "Euro-House",
+        125 to "Dance Hall",
+        126 to "Goa",
+        127 to "Drum & Bass",
+        128 to "Club-House",
+        129 to "Hardcore",
+        130 to "Terror",
+        131 to "Indie",
+        132 to "BritPop",
+        134 to "Punk",
+        135 to "Beat",
+        136 to "Gangsta Rap",
+        137 to "Heavy Metal",
+        138 to "Black Metal",
+        139 to "Crossover",
+        140 to "Contemporary Christian",
+        141 to "Christian Rock",
+        142 to "Merengue",
+        143 to "Salsa",
+        144 to "Thrash Metal",
+        145 to "Anime",
+        146 to "J-Pop",
+        147 to "Synthpop"
+    )
+
+    private val id3ParenRegex = Regex("""\((\d+)\)""")
+    private val multiGenreSplitRegex = Regex("""[;/,|+]|\s+&\s+""")
+    private val tokenSplitRegex = Regex("""[^\p{L}\p{N}]+""")
+    private val stopGenreTokens = setOf(
+        "music", "musik", "song", "songs", "misc", "other", "general", "unknown", "the", "and"
+    )
+
+    // Ordered strictly from isolated/specific compound subgenres to broad umbrella tags.
+    private val genreRules: List<GenreRule> = listOf(
         // Isolated islands first
-        listOf("kinder", "kids", "children", "kindermusik", "kinderlieder") to GenreCoord(StyleFamily.KIDS, 0.45f),
-        listOf("hörspiel", "hoerspiel", "audiobook", "podcast", "spoken", "speech", "comedy") to GenreCoord(StyleFamily.SPOKEN, 0.20f),
-        listOf("classical", "klassik", "orchestral", "symphony", "opera", "baroque") to GenreCoord(StyleFamily.CLASSICAL, 0.30f),
-        listOf("schlager", "volksmusik", "discofox") to GenreCoord(StyleFamily.SCHLAGER, 0.62f),
+        GenreRule(listOf("kindermusik", "kinderlieder", "kinder", "kids", "children"), GenreCoord(StyleFamily.KIDS, 0.45f)),
+        GenreRule(listOf("hörspiel", "hoerspiel", "hörbuch", "hoerbuch", "audiobook", "podcast", "spoken", "speech", "comedy", "humour", "satire"), GenreCoord(StyleFamily.SPOKEN, 0.20f)),
+        GenreRule(listOf("chamber music", "orchestral", "classical", "klassik", "symphony", "opera", "baroque", "sonata"), GenreCoord(StyleFamily.CLASSICAL, 0.30f)),
+        GenreRule(listOf("schlager", "volksmusik", "discofox", "polka"), GenreCoord(StyleFamily.SCHLAGER, 0.62f)),
+
+        // Compound / specific cross-family rules before broad umbrella terms (pop/rock/dance/progressive)
+        GenreRule(listOf("hardcore rap", "drill", "crunk", "grime"), GenreCoord(StyleFamily.URBAN, 0.88f), wordBoundaryKeywords = setOf("drill")),
+        GenreRule(listOf("instrumental rock"), GenreCoord(StyleFamily.ROCK, 0.56f)),
+        GenreRule(listOf("instrumental pop"), GenreCoord(StyleFamily.POP, 0.48f)),
+        GenreRule(listOf("progressive metal", "heavy metal", "black metal", "death metal", "thrash metal", "nu metal", "nu-metal", "metalcore", "deathcore", "thrash", "metal"), GenreCoord(StyleFamily.ROCK, 0.94f)),
+        GenreRule(listOf("post-hardcore", "gothic rock", "hard rock", "grunge", "crossover"), GenreCoord(StyleFamily.ROCK, 0.82f)),
+        GenreRule(listOf("pop-punk", "pop punk", "ska punk", "punk rock", "acid punk", "rock and roll", "punk", "ska", "emo"), GenreCoord(StyleFamily.ROCK, 0.74f), wordBoundaryKeywords = setOf("ska", "emo")),
+        GenreRule(listOf("progressive rock", "psychedelic rock", "symphonic rock", "classic rock", "southern rock", "alternrock", "alternative"), GenreCoord(StyleFamily.ROCK, 0.58f)),
+        GenreRule(listOf("folk-rock", "folk rock", "soft rock", "slow rock", "britpop", "indie pop", "indie", "gothic"), GenreCoord(StyleFamily.ROCK, 0.44f)),
+
+        GenreRule(listOf("hyperpop", "electropop", "synthpop", "synth-pop", "new wave"), GenreCoord(StyleFamily.POP, 0.78f)),
+        GenreRule(listOf("k-pop", "kpop", "j-pop", "jpop", "dance-pop", "dance pop", "latin pop", "reggaeton", "salsa", "bachata", "merengue", "samba", "ndw"), GenreCoord(StyleFamily.POP, 0.68f), wordBoundaryKeywords = setOf("ndw")),
+        GenreRule(listOf("pop rock", "pop-rock", "soundtrack", "ost", "anime", "musical", "top 40", "game", "latin", "oldies"), GenreCoord(StyleFamily.POP, 0.56f), wordBoundaryKeywords = setOf("ost", "game")),
+        GenreRule(listOf("dream pop", "power ballad", "ballad", "chanson"), GenreCoord(StyleFamily.POP, 0.26f)),
+
+        GenreRule(listOf("trap", "deutschrap", "gangsta", "rap"), GenreCoord(StyleFamily.URBAN, 0.75f), wordBoundaryKeywords = setOf("rap")),
+        GenreRule(listOf("hip hop", "hip-hop", "hiphop"), GenreCoord(StyleFamily.URBAN, 0.60f)),
+        GenreRule(listOf("dance hall", "dancehall", "reggae", "funk", "afrobeat", "dub"), GenreCoord(StyleFamily.URBAN, 0.56f), wordBoundaryKeywords = setOf("dub")),
+        GenreRule(listOf("contemporary r&b", "neo soul", "rhythmic soul", "slow jam", "r&b", "rnb"), GenreCoord(StyleFamily.URBAN, 0.45f), wordBoundaryKeywords = setOf("r&b", "rnb")),
+        GenreRule(listOf("soul", "motown", "gospel"), GenreCoord(StyleFamily.URBAN, 0.32f)),
+
+        // Acoustic specific compound before Electronic "acid"
+        GenreRule(listOf("acid jazz"), GenreCoord(StyleFamily.ACOUSTIC, 0.36f)),
 
         // Electronic (ordered specific -> general)
-        listOf("hardstyle", "hardcore", "gabber", "frenchcore") to GenreCoord(StyleFamily.ELECTRONIC, 0.95f),
-        listOf("drum and bass", "dnb", "dubstep", "psytrance", "techno", "hands up", "handsup", "hardtrance") to GenreCoord(StyleFamily.ELECTRONIC, 0.84f),
-        listOf("trance", "eurodance", "uplifting") to GenreCoord(StyleFamily.ELECTRONIC, 0.76f),
-        listOf("progressive", "electro", "big room", "edm", "festival") to GenreCoord(StyleFamily.ELECTRONIC, 0.70f),
-        listOf("deep house", "tropical house", "melodic house", "nu disco") to GenreCoord(StyleFamily.ELECTRONIC, 0.46f),
-        listOf("house", "dance", "club") to GenreCoord(StyleFamily.ELECTRONIC, 0.60f),
-        listOf("chillout", "lo-fi", "lofi", "downtempo", "trip-hop") to GenreCoord(StyleFamily.ELECTRONIC, 0.25f),
-        listOf("ambient", "new age", "meditation") to GenreCoord(StyleFamily.ELECTRONIC, 0.12f),
-        listOf("electronic", "electronica") to GenreCoord(StyleFamily.ELECTRONIC, 0.62f),
-
-        // Urban
-        listOf("hardcore rap", "drill", "crunk") to GenreCoord(StyleFamily.URBAN, 0.88f),
-        listOf("trap", "rap", "deutschrap", "gangsta") to GenreCoord(StyleFamily.URBAN, 0.75f),
-        listOf("hip hop", "hip-hop", "hiphop") to GenreCoord(StyleFamily.URBAN, 0.60f),
-        listOf("r&b", "rnb", "contemporary r&b", "neo soul") to GenreCoord(StyleFamily.URBAN, 0.45f),
-        listOf("soul", "motown", "gospel") to GenreCoord(StyleFamily.URBAN, 0.32f),
-        listOf("funk", "afrobeat") to GenreCoord(StyleFamily.URBAN, 0.58f),
-
-        // Pop / Asia-Pop / Soundtrack
-        listOf("hyperpop", "electropop", "synthpop", "synth-pop") to GenreCoord(StyleFamily.POP, 0.78f),
-        listOf("k-pop", "kpop", "j-pop", "jpop", "dance-pop", "dance pop", "latin pop", "reggaeton") to GenreCoord(StyleFamily.POP, 0.68f),
-        listOf("ballad", "dream pop") to GenreCoord(StyleFamily.POP, 0.26f),
-        listOf("indie pop", "pop rock", "soundtrack", "ost", "anime", "musical") to GenreCoord(StyleFamily.POP, 0.56f),
-        listOf("pop") to GenreCoord(StyleFamily.POP, 0.50f),
-
-        // Rock / Metal
-        listOf("metal", "metalcore", "deathcore", "thrash", "heavy metal") to GenreCoord(StyleFamily.ROCK, 0.94f),
-        listOf("hard rock", "post-hardcore", "grunge") to GenreCoord(StyleFamily.ROCK, 0.82f),
-        listOf("punk", "pop-punk", "pop punk", "ska punk", "emo") to GenreCoord(StyleFamily.ROCK, 0.74f),
-        listOf("alternative", "classic rock", "rock") to GenreCoord(StyleFamily.ROCK, 0.58f),
-        listOf("soft rock", "indie", "britpop") to GenreCoord(StyleFamily.ROCK, 0.42f),
+        GenreRule(listOf("hardstyle", "hardcore", "gabber", "frenchcore", "uptempo", "terror"), GenreCoord(StyleFamily.ELECTRONIC, 0.95f)),
+        GenreRule(listOf("drum and bass", "goa trance", "goa", "psytrance", "psy-trance", "full-on", "hardtechno", "hardtrance", "hands up", "handsup", "dubstep", "jungle", "industrial", "rave", "acid", "dnb"), GenreCoord(StyleFamily.ELECTRONIC, 0.84f), wordBoundaryKeywords = setOf("goa", "dnb", "rave", "acid")),
+        GenreRule(listOf("melodic techno", "euro-techno", "euro-house", "tech house", "future bass", "eurodance", "phonk", "uplifting"), GenreCoord(StyleFamily.ELECTRONIC, 0.76f)),
+        GenreRule(listOf("techno"), GenreCoord(StyleFamily.ELECTRONIC, 0.84f)),
+        GenreRule(listOf("trance"), GenreCoord(StyleFamily.ELECTRONIC, 0.76f)),
+        GenreRule(listOf("electro swing", "club-house", "big room", "festival", "progressive", "edm", "electro"), GenreCoord(StyleFamily.ELECTRONIC, 0.70f), wordBoundaryKeywords = setOf("edm")),
+        GenreRule(listOf("deep house", "tropical house", "melodic house", "nu disco", "synthwave", "retrowave", "darkwave", "minimal"), GenreCoord(StyleFamily.ELECTRONIC, 0.46f)),
+        GenreRule(listOf("chiptune", "disco", "house", "club", "dance"), GenreCoord(StyleFamily.ELECTRONIC, 0.60f)),
+        GenreRule(listOf("easy listening", "chillout", "lo-fi", "lofi", "downtempo", "trip-hop"), GenreCoord(StyleFamily.ELECTRONIC, 0.25f)),
+        GenreRule(listOf("ambient", "new age", "meditation", "meditative", "space"), GenreCoord(StyleFamily.ELECTRONIC, 0.12f), wordBoundaryKeywords = setOf("space")),
+        GenreRule(listOf("electronic", "electronica"), GenreCoord(StyleFamily.ELECTRONIC, 0.62f)),
 
         // Acoustic / Jazz / Blues
-        listOf("jazz", "blues", "bossa", "swing") to GenreCoord(StyleFamily.ACOUSTIC, 0.36f),
-        listOf("acoustic", "folk", "singer-songwriter", "country") to GenreCoord(StyleFamily.ACOUSTIC, 0.34f),
-        listOf("instrumental", "score") to GenreCoord(StyleFamily.ACOUSTIC, 0.28f)
+        GenreRule(listOf("big band", "bebop", "jazz", "blues", "bossa", "swing"), GenreCoord(StyleFamily.ACOUSTIC, 0.36f)),
+        GenreRule(listOf("singer-songwriter", "a cappella", "a capella", "bluegrass", "acoustic", "celtic", "country", "folk"), GenreCoord(StyleFamily.ACOUSTIC, 0.34f)),
+        GenreRule(listOf("instrumental", "score", "tango"), GenreCoord(StyleFamily.ACOUSTIC, 0.28f)),
+
+        // Broad single-word umbrellas last
+        GenreRule(listOf("rock"), GenreCoord(StyleFamily.ROCK, 0.58f)),
+        GenreRule(listOf("pop"), GenreCoord(StyleFamily.POP, 0.50f))
     )
 
     private val albumNoiseTokens = setOf(
         "vol", "volume", "cd", "disc", "disk", "part", "pt", "edition", "deluxe",
         "remastered", "remaster", "version", "mix", "the", "of", "and", "ost"
     )
+
+    private val boundaryRegexCache: MutableMap<String, Regex> = mutableMapOf()
+
+    private fun matchesKeyword(part: String, kw: String, requireWordBoundary: Boolean): Boolean {
+        if (part == kw) return true
+        if (!requireWordBoundary) return part.contains(kw)
+        val regex = synchronized(boundaryRegexCache) {
+            boundaryRegexCache.getOrPut(kw) {
+                Regex("""(?<![\p{L}\p{N}])""" + Regex.escape(kw) + """(?![\p{L}\p{N}])""")
+            }
+        }
+        return regex.containsMatchIn(part)
+    }
+
+    internal fun decodeId3Genre(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        trimmed.toIntOrNull()?.let { code ->
+            return id3v1GenreMap[code].orEmpty()
+        }
+        return id3ParenRegex.replace(trimmed) { match ->
+            val code = match.groupValues[1].toIntOrNull()
+            val mapped = if (code != null) id3v1GenreMap[code] else null
+            when {
+                mapped != null -> " $mapped; "
+                code != null && code in 0..191 -> " "
+                else -> match.value
+            }
+        }.trim()
+    }
 
     fun pickNextTracks(
         currentTrack: TrackEntity,
@@ -112,10 +320,28 @@ object MoodMixEngine {
         val w = config.discoveryWeight.coerceIn(0f, 1f)
         val nonCurrent = candidates.filter { it.id != currentTrack.id }
         val pool = nonCurrent.filter { it.id !in excludeIds }.ifEmpty { nonCurrent }
+
+        val artistFallback = buildArtistGenreFallback(nonCurrent + currentTrack)
+        val curProfile = effectiveGenreProfile(currentTrack, artistFallback)
+        val curIntensity = computeTrackIntensity(currentTrack, curProfile)
+
         return pool
             .asSequence()
             .map { track ->
-                val score = scoreCandidate(currentTrack, track, w, config, session, nowMs)
+                val candProfile = effectiveGenreProfile(track, artistFallback)
+                val candIntensity = computeTrackIntensity(track, candProfile)
+                val score = scoreCandidate(
+                    current = currentTrack,
+                    candidate = track,
+                    curProfile = curProfile,
+                    candProfile = candProfile,
+                    curIntensity = curIntensity,
+                    candIntensity = candIntensity,
+                    w = w,
+                    config = config,
+                    session = session,
+                    nowMs = nowMs
+                )
                 track to score
             }
             .sortedByDescending { it.second }
@@ -124,27 +350,132 @@ object MoodMixEngine {
             .toList()
     }
 
-    fun resolveGenreCoord(rawGenre: String): GenreCoord {
-        val g = rawGenre.trim().lowercase()
-        if (g.isEmpty()) return GenreCoord(StyleFamily.OTHER, 0.50f)
-        for ((keywords, coord) in genreRules) {
-            if (keywords.any { kw -> g == kw || g.contains(kw) }) {
-                return coord
+    fun resolveGenreProfile(rawGenre: String): GenreProfile {
+        val decoded = decodeId3Genre(rawGenre)
+            .trim()
+            .lowercase()
+            .replace("drum & bass", "drum and bass")
+            .replace("rock & roll", "rock and roll")
+            .replace("r & b", "r&b")
+        if (decoded.isEmpty()) {
+            return GenreProfile(
+                families = emptySet(),
+                primaryFamily = StyleFamily.OTHER,
+                intensity = 0.50f
+            )
+        }
+
+        val parts = decoded.split(multiGenreSplitRegex)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        val matchedCoords = mutableListOf<GenreCoord>()
+        val unknownTokens = mutableSetOf<String>()
+
+        for (part in parts) {
+            var matched = false
+            for (rule in genreRules) {
+                if (rule.keywords.any { kw -> matchesKeyword(part, kw, kw in rule.wordBoundaryKeywords) }) {
+                    matchedCoords.add(rule.coord)
+                    matched = true
+                    break
+                }
+            }
+            if (!matched) {
+                part.split(tokenSplitRegex)
+                    .map { it.trim() }
+                    .filter { it.length >= 3 && it !in stopGenreTokens }
+                    .forEach { unknownTokens.add(it) }
             }
         }
-        return GenreCoord(StyleFamily.OTHER, 0.50f)
+
+        if (matchedCoords.isEmpty()) {
+            return GenreProfile(
+                families = emptySet(),
+                primaryFamily = StyleFamily.OTHER,
+                intensity = 0.50f,
+                unknownTokens = unknownTokens
+            )
+        }
+
+        val families = matchedCoords.map { it.family }.toSet()
+        val avgIntensity = matchedCoords.map { it.intensity }.average().toFloat()
+        return GenreProfile(
+            families = families,
+            primaryFamily = matchedCoords.first().family,
+            intensity = avgIntensity,
+            unknownTokens = unknownTokens
+        )
     }
 
-    fun computeTrackIntensity(track: TrackEntity, genreCoord: GenreCoord = resolveGenreCoord(track.genre)): Float {
+    fun resolveGenreCoord(rawGenre: String): GenreCoord {
+        val profile = resolveGenreProfile(rawGenre)
+        return GenreCoord(profile.primaryFamily, profile.intensity)
+    }
+
+    fun computeTrackIntensity(track: TrackEntity, genreProfile: GenreProfile = resolveGenreProfile(track.genre)): Float {
         if (track.bpm > 0) {
             val bpmNorm = ((track.bpm - 65f) / 105f).coerceIn(0.05f, 0.98f)
-            return if (genreCoord.family == StyleFamily.OTHER) {
+            return if (genreProfile.primaryFamily == StyleFamily.OTHER) {
                 bpmNorm
             } else {
-                (bpmNorm * 0.65f + genreCoord.intensity * 0.35f).coerceIn(0.05f, 0.98f)
+                (bpmNorm * 0.65f + genreProfile.intensity * 0.35f).coerceIn(0.05f, 0.98f)
             }
         }
-        return genreCoord.intensity
+        return genreProfile.intensity
+    }
+
+    fun computeTrackIntensity(track: TrackEntity, genreCoord: GenreCoord): Float =
+        computeTrackIntensity(
+            track = track,
+            genreProfile = GenreProfile(
+                families = if (genreCoord.family == StyleFamily.OTHER) emptySet() else setOf(genreCoord.family),
+                primaryFamily = genreCoord.family,
+                intensity = genreCoord.intensity
+            )
+        )
+
+    private fun buildArtistGenreFallback(tracks: List<TrackEntity>): Map<String, GenreProfile> {
+        val byArtist = mutableMapOf<String, MutableList<GenreProfile>>()
+        for (track in tracks) {
+            if (track.genre.isBlank()) continue
+            val direct = resolveGenreProfile(track.genre)
+            if (direct.primaryFamily == StyleFamily.OTHER) continue
+            for (artistToken in splitArtistTokens(track.artist)) {
+                byArtist.getOrPut(artistToken) { mutableListOf() }.add(direct)
+            }
+        }
+        return byArtist.mapValues { (_, profiles) ->
+            val familyCounts = mutableMapOf<StyleFamily, Int>()
+            for (p in profiles) {
+                for (f in p.families) {
+                    familyCounts[f] = (familyCounts[f] ?: 0) + 1
+                }
+            }
+            val sortedFamilies = familyCounts.entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+            val primary = sortedFamilies.firstOrNull() ?: StyleFamily.OTHER
+            GenreProfile(
+                families = sortedFamilies.take(2).toSet(),
+                primaryFamily = primary,
+                intensity = profiles.map { it.intensity }.average().toFloat()
+            )
+        }
+    }
+
+    private fun effectiveGenreProfile(
+        track: TrackEntity,
+        artistFallback: Map<String, GenreProfile>
+    ): GenreProfile {
+        val direct = resolveGenreProfile(track.genre)
+        if (direct.primaryFamily != StyleFamily.OTHER || direct.unknownTokens.isNotEmpty()) {
+            return direct
+        }
+        for (artistToken in splitArtistTokens(track.artist)) {
+            artistFallback[artistToken]?.let { return it }
+        }
+        return direct
     }
 
     internal fun splitArtistTokens(artist: String): Set<String> {
@@ -195,22 +526,25 @@ object MoodMixEngine {
     private fun scoreCandidate(
         current: TrackEntity,
         candidate: TrackEntity,
+        curProfile: GenreProfile,
+        candProfile: GenreProfile,
+        curIntensity: Float,
+        candIntensity: Float,
         w: Float,
         config: MoodMixConfig,
         session: MoodMixSessionState,
         nowMs: Long
     ): Double {
-        val curCoord = resolveGenreCoord(current.genre)
-        val candCoord = resolveGenreCoord(candidate.genre)
-        val curIntensity = computeTrackIntensity(current, curCoord)
-        val candIntensity = computeTrackIntensity(candidate, candCoord)
-
         var score = 0.0
 
+        val sharesAnyFamily = curProfile.families.intersect(candProfile.families).isNotEmpty()
+        val candHasIsolated = candProfile.families.any { isIsolatedFamily(it) }
+        val curHasIsolated = curProfile.families.any { isIsolatedFamily(it) }
+
         // 1. Isolated island barrier (Kids, Spoken, Classical, Schlager never leak into other moods)
-        if (isIsolatedFamily(candCoord.family) && candCoord.family != curCoord.family) {
+        if (candHasIsolated && !sharesAnyFamily) {
             score -= 70.0
-        } else if (isIsolatedFamily(curCoord.family) && candCoord.family != curCoord.family) {
+        } else if (curHasIsolated && !sharesAnyFamily) {
             score -= 50.0
         }
 
@@ -230,13 +564,28 @@ object MoodMixEngine {
         }
 
         // 3. Style family + Discovery slider (Similar <-> Balanced <-> Surprise Me)
-        val sameFamily = curCoord.family == candCoord.family && curCoord.family != StyleFamily.OTHER
-        val sameExactGenre = current.genre.isNotBlank() && candidate.genre.equals(current.genre, ignoreCase = true)
-        if (sameFamily) {
+        val neighborFamily = !sharesAnyFamily && curProfile.families.any { cf ->
+            candProfile.families.any { kf -> isNeighboringFamily(cf, kf) }
+        }
+        val sharedUnknownToken = curProfile.unknownTokens.isNotEmpty() &&
+            curProfile.unknownTokens.intersect(candProfile.unknownTokens).isNotEmpty()
+        val eitherUnknown = curProfile.primaryFamily == StyleFamily.OTHER || candProfile.primaryFamily == StyleFamily.OTHER
+
+        val curNormGenre = decodeId3Genre(current.genre).trim(';', ' ').lowercase()
+        val candNormGenre = decodeId3Genre(candidate.genre).trim(';', ' ').lowercase()
+        val sameExactGenre = curNormGenre.isNotEmpty() && curNormGenre == candNormGenre
+
+        if (sharesAnyFamily) {
             score += 36.0 * (1.0 - 0.65 * w)
-        } else if (isNeighboringFamily(curCoord.family, candCoord.family)) {
+        } else if (sharedUnknownToken) {
+            score += 26.0 * (1.0 - 0.55 * w)
+        } else if (neighborFamily) {
             score += 12.0 * (1.0 - 0.35 * w)
-        } else if (!isIsolatedFamily(candCoord.family) && !isIsolatedFamily(curCoord.family)) {
+        } else if (eitherUnknown) {
+            if (curProfile.primaryFamily != StyleFamily.OTHER && candProfile.primaryFamily == StyleFamily.OTHER) {
+                score -= 6.0 * (1.0 - w)
+            }
+        } else if (!candHasIsolated && !curHasIsolated) {
             // Surprise Me allows cross-family layer bridges ONLY when energy/intensity matches closely
             if (w > 0.5f && intensityDiff <= 0.14f) {
                 score += 18.0 * w
@@ -294,8 +643,10 @@ object MoodMixEngine {
         if (candArtists.any { it in session.dislikedArtists }) {
             score -= 38.0
         }
-        val candGenreNorm = candidate.genre.trim().lowercase()
-        if (candGenreNorm.isNotEmpty() && candGenreNorm in session.dislikedGenres) {
+        val candGenreRaw = candidate.genre.trim().lowercase()
+        if ((candGenreRaw.isNotEmpty() && candGenreRaw in session.dislikedGenres) ||
+            (candNormGenre.isNotEmpty() && candNormGenre in session.dislikedGenres)
+        ) {
             score -= 22.0
         }
         score -= candidate.skipCount * 2.5
@@ -306,11 +657,10 @@ object MoodMixEngine {
     }
 
     fun isSameOrRelatedGenre(a: String, b: String): Boolean {
-        val ca = resolveGenreCoord(a)
-        val cb = resolveGenreCoord(b)
-        if (ca.family == StyleFamily.OTHER || cb.family == StyleFamily.OTHER) {
-            return a.trim().equals(b.trim(), ignoreCase = true) && a.isNotBlank()
-        }
-        return ca.family == cb.family
+        val pa = resolveGenreProfile(a)
+        val pb = resolveGenreProfile(b)
+        if (pa.families.intersect(pb.families).isNotEmpty()) return true
+        if (pa.unknownTokens.isNotEmpty() && pa.unknownTokens.intersect(pb.unknownTokens).isNotEmpty()) return true
+        return a.trim().equals(b.trim(), ignoreCase = true) && a.isNotBlank()
     }
 }
