@@ -11,6 +11,7 @@
     <string name="nav_now_playing">Aktuell</string>
     <string name="nav_folders">Ordner</string>
     <string name="nav_artists">Künstler</string>
+    <string name="nav_find">Finden</string>
     <string name="nav_albums">Alben</string>
     <string name="nav_lists">Listen</string>
 

@@ -17,7 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -28,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,18 +47,46 @@ import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 
 @Composable
-fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+fun AlbumsScreen(
+    viewModel: PureMusicViewModel,
+    reselectSignal: Int = 0,
+    onNavigateNowPlaying: () -> Unit
+) {
     val allTracks by viewModel.allTracks.collectAsState()
     val settings by viewModel.settings.collectAsState()
     var selectedAlbumKey by remember { mutableStateOf<String?>(null) }
+
+    // Hoisted above detail branch so scroll position is preserved when returning from an album
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(reselectSignal) {
+        if (reselectSignal > 0) {
+            if (selectedAlbumKey != null) {
+                selectedAlbumKey = null
+            } else if (settings.viewMode == ViewMode.GRID) {
+                gridState.animateScrollToItem(0)
+            } else {
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
 
     BackHandler(enabled = selectedAlbumKey != null) {
         selectedAlbumKey = null
     }
 
+    // Group by normalized album title so compilations, features, and multi-disc folders stay together
     val albumsMap = remember(allTracks) {
         allTracks
-            .groupBy { "${it.album}__${it.albumArtist}" }
+            .groupBy { track ->
+                val norm = track.album.trim().lowercase()
+                if (norm.isBlank() || norm == "unknown album") {
+                    "unknown__${track.folderPath.trim().lowercase()}"
+                } else {
+                    norm
+                }
+            }
             .mapValues { (_, list) ->
                 list.sortedWith(
                     compareBy<TrackEntity> { it.discNumber }
@@ -64,12 +95,15 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
                 )
             }
     }
-    val albums = remember(albumsMap) { albumsMap.entries.toList() }
+    val albums = remember(albumsMap) {
+        albumsMap.entries.sortedBy { it.value.firstOrNull()?.album?.lowercase() ?: "" }
+    }
 
     val currentKey = selectedAlbumKey
     if (currentKey != null) {
         val albumTracks = albumsMap[currentKey].orEmpty()
         val rep = albumTracks.firstOrNull()
+        val displayArtist = remember(albumTracks) { resolveAlbumDisplayArtist(albumTracks) }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -90,7 +124,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
                     )
                     if (rep != null) {
                         Text(
-                            text = "${rep.albumArtist} · ${albumTracks.size} tracks",
+                            text = "$displayArtist · ${albumTracks.size} tracks",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -120,6 +154,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
 
     if (settings.viewMode == ViewMode.GRID) {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize().padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -127,6 +162,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
         ) {
             items(albums, key = { it.key }) { (key, albumTracks) ->
                 val rep = albumTracks.first()
+                val displayArtist = remember(albumTracks) { resolveAlbumDisplayArtist(albumTracks) }
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
@@ -143,7 +179,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rep.album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(rep.albumArtist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(displayArtist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         IconButton(
                             onClick = {
@@ -159,9 +195,10 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
             }
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             items(albums, key = { it.key }) { (key, albumTracks) ->
                 val rep = albumTracks.first()
+                val displayArtist = remember(albumTracks) { resolveAlbumDisplayArtist(albumTracks) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -175,7 +212,7 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
                         Spacer(modifier = Modifier.size(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rep.album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${rep.albumArtist} · ${albumTracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$displayArtist · ${albumTracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     IconButton(onClick = {
@@ -188,5 +225,17 @@ fun AlbumsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit
                 HorizontalDivider()
             }
         }
+    }
+}
+
+private fun resolveAlbumDisplayArtist(tracks: List<TrackEntity>): String {
+    if (tracks.isEmpty()) return "Unknown Artist"
+    val distinctArtists = tracks.map { it.albumArtist.ifBlank { it.artist }.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+    return when {
+        distinctArtists.isEmpty() -> "Unknown Artist"
+        distinctArtists.size == 1 -> distinctArtists.first()
+        else -> "Various Artists"
     }
 }

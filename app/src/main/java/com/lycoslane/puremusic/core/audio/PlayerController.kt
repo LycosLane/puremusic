@@ -56,6 +56,8 @@ data class PlayerState(
     val sourcePlaylistName: String? = null,
     val sourcePlaylistTrackCount: Int = 0,
     val moodMix: MoodMixConfig = MoodMixConfig(),
+    val moodMixPreview: List<TrackEntity> = emptyList(),
+    val isPlayingMoodMixTrack: Boolean = false,
     val partyModeEnabled: Boolean = false,
     val partyCrossfadeSeconds: Int = 10,
     val partyBpmMatchEnabled: Boolean = true,
@@ -130,10 +132,14 @@ class PlayerController(
         val s = _state.value
         if (!s.partyModeEnabled) return
         if (SystemClock.elapsedRealtime() < crossfadeCooldownUntilMs) return
-        val currentItem = s.queueItems.getOrNull(s.currentIndex) ?: return
-        if (crossfadeTriggeredForUid == currentItem.uid) return
+        val track = s.currentTrack ?: return
+        val activeKey = if (s.isPlayingMoodMixTrack) {
+            -track.id
+        } else {
+            s.queueItems.getOrNull(s.currentIndex)?.uid ?: -track.id
+        }
+        if (crossfadeTriggeredForUid == activeKey) return
 
-        val track = currentItem.track
         val effectiveEndMs = if (playerDurationMs > 0L) {
             playerDurationMs
         } else if (track.trimEndMs > 0L && track.durationMs > track.trimEndMs) {
@@ -144,7 +150,7 @@ class PlayerController(
         val crossfadeMs = s.partyCrossfadeSeconds.coerceIn(2, 15) * 1000L
         val remainingMs = effectiveEndMs - posMs
         if (effectiveEndMs > crossfadeMs + 4_000L && remainingMs in 500L..crossfadeMs) {
-            crossfadeTriggeredForUid = currentItem.uid
+            crossfadeTriggeredForUid = activeKey
             nextTrack(userSkipped = false, useCrossfade = true)
         }
     }
@@ -194,8 +200,29 @@ class PlayerController(
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    private fun computeMoodMixPreview(
+        current: TrackEntity?,
+        config: MoodMixConfig,
+        history: List<TrackEntity>
+    ): List<TrackEntity> {
+        if (!config.enabled || current == null || allLibraryTracks.isEmpty()) return emptyList()
+        val excludeIds = history.takeLast(10).map { it.id }.toSet()
+        return MoodMixEngine.pickNextTracks(
+            currentTrack = current,
+            candidates = allLibraryTracks,
+            config = config,
+            limit = 7,
+            excludeIds = excludeIds
+        )
+    }
+
     fun updateLibraryPool(tracks: List<TrackEntity>) {
         allLibraryTracks = tracks
+        val s = _state.value
+        if (s.moodMix.enabled) {
+            val preview = computeMoodMixPreview(s.currentTrack, s.moodMix, s.sessionHistory)
+            _state.update { it.copy(moodMixPreview = preview) }
+        }
     }
 
     fun playQueue(
@@ -215,8 +242,10 @@ class PlayerController(
             it.copy(
                 queueItems = wrapped,
                 currentIndex = idx,
-                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else it.shuffleMode,
-                loopMode = loopMode ?: it.loopMode,
+                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else ShuffleMode.OFF,
+                loopMode = loopMode ?: LoopMode.OFF,
+                queueRepeatMode = QueueRepeatMode.OFF,
+                isPlayingMoodMixTrack = false,
                 sessionHistory = emptyList(),
                 sessionStartedAtMs = now,
                 sourcePlaylistId = sourcePlaylistId,
@@ -230,6 +259,11 @@ class PlayerController(
     fun playQueueItemAt(index: Int) {
         if (index !in _state.value.queueItems.indices) return
         startTrackAt(index)
+    }
+
+    fun playMoodMixTrack(track: TrackEntity) {
+        val currentIdx = _state.value.currentIndex
+        startTrackInternal(track = track, index = currentIdx, isMoodMixTrack = true, autoPlay = true)
     }
 
     fun appendToQueue(tracks: List<TrackEntity>) {
@@ -246,6 +280,15 @@ class PlayerController(
     private fun startTrackAt(index: Int, autoPlay: Boolean = true) {
         val q = _state.value.queueItems
         val track = q.getOrNull(index)?.track ?: return
+        startTrackInternal(track = track, index = index, isMoodMixTrack = false, autoPlay = autoPlay)
+    }
+
+    private fun startTrackInternal(
+        track: TrackEntity,
+        index: Int,
+        isMoodMixTrack: Boolean,
+        autoPlay: Boolean = true
+    ) {
         loggedCurrentTrackPlay = false
         crossfadeTriggeredForUid = null
         crossfadeCooldownUntilMs = SystemClock.elapsedRealtime() + 2_000L
@@ -256,9 +299,16 @@ class PlayerController(
             } else {
                 s.sessionHistory + track
             }
+            val preview = if (s.moodMix.enabled) {
+                computeMoodMixPreview(track, s.moodMix, updatedHistory)
+            } else {
+                emptyList()
+            }
             s.copy(
                 currentTrack = track,
                 currentIndex = index,
+                isPlayingMoodMixTrack = isMoodMixTrack,
+                moodMixPreview = preview,
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 sessionHistory = updatedHistory,
@@ -337,9 +387,23 @@ class PlayerController(
     private fun crossfadeToTrackAt(index: Int, outgoingTrack: TrackEntity?) {
         val q = _state.value.queueItems
         val track = q.getOrNull(index)?.track ?: return
+        crossfadeTrackInternal(
+            track = track,
+            index = index,
+            isMoodMixTrack = false,
+            outgoingTrack = outgoingTrack
+        )
+    }
+
+    private fun crossfadeTrackInternal(
+        track: TrackEntity,
+        index: Int,
+        isMoodMixTrack: Boolean,
+        outgoingTrack: TrackEntity?
+    ) {
         val controller = mediaController
         if (controller == null) {
-            startTrackAt(index)
+            startTrackInternal(track = track, index = index, isMoodMixTrack = isMoodMixTrack)
             return
         }
 
@@ -365,9 +429,16 @@ class PlayerController(
             } else {
                 cur.sessionHistory + track
             }
+            val preview = if (cur.moodMix.enabled) {
+                computeMoodMixPreview(track, cur.moodMix, updatedHistory)
+            } else {
+                emptyList()
+            }
             cur.copy(
                 currentTrack = track,
                 currentIndex = index,
+                isPlayingMoodMixTrack = isMoodMixTrack,
+                moodMixPreview = preview,
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 sessionHistory = updatedHistory,
@@ -403,7 +474,6 @@ class PlayerController(
             }
         }
         val q = s.queueItems
-        if (q.isEmpty()) return
 
         fun launchTrack(idx: Int) {
             if (useCrossfade) {
@@ -413,10 +483,50 @@ class PlayerController(
             }
         }
 
-        if (s.loopMode == LoopMode.TRACK && !userSkipped) {
-            launchTrack(s.currentIndex)
+        if (s.loopMode == LoopMode.TRACK && !userSkipped && current != null) {
+            if (useCrossfade) {
+                crossfadeTrackInternal(
+                    track = current,
+                    index = s.currentIndex,
+                    isMoodMixTrack = s.isPlayingMoodMixTrack,
+                    outgoingTrack = current
+                )
+            } else {
+                startTrackInternal(current, s.currentIndex, isMoodMixTrack = s.isPlayingMoodMixTrack)
+            }
             return
         }
+
+        // Mood Mix: plays instead of the queue without modifying queueItems
+        if (s.moodMix.enabled && current != null && allLibraryTracks.isNotEmpty()) {
+            val nextMoodTrack = s.moodMixPreview.firstOrNull()
+                ?: computeMoodMixPreview(current, s.moodMix, s.sessionHistory).firstOrNull()
+            if (nextMoodTrack != null) {
+                if (useCrossfade) {
+                    crossfadeTrackInternal(
+                        track = nextMoodTrack,
+                        index = s.currentIndex,
+                        isMoodMixTrack = true,
+                        outgoingTrack = current
+                    )
+                } else {
+                    startTrackInternal(
+                        track = nextMoodTrack,
+                        index = s.currentIndex,
+                        isMoodMixTrack = true
+                    )
+                }
+                return
+            }
+        }
+
+        // Mood Mix was just turned off after playing a Mood Mix track: resume from first song in queue
+        if (!s.moodMix.enabled && s.isPlayingMoodMixTrack && q.isNotEmpty()) {
+            launchTrack(0)
+            return
+        }
+
+        if (q.isEmpty()) return
 
         // Dynamic Shuffle: pick random track from next X upcoming songs and move it into the next slot
         var workingQueue = q
@@ -455,13 +565,6 @@ class PlayerController(
         val nextIdx = s.currentIndex + 1
         if (nextIdx < workingQueue.size) {
             launchTrack(nextIdx)
-        } else if (s.moodMix.enabled && current != null && allLibraryTracks.isNotEmpty()) {
-            val autoPicks = MoodMixEngine.pickNextTracks(current, allLibraryTracks, s.moodMix, limit = 5)
-            if (autoPicks.isNotEmpty()) {
-                val extended = workingQueue + QueueOperations.wrapTracks(autoPicks)
-                _state.update { it.copy(queueItems = extended) }
-                launchTrack(nextIdx)
-            }
         } else if (s.loopMode == LoopMode.ALL) {
             launchTrack(0)
         }
@@ -474,6 +577,27 @@ class PlayerController(
             seekTo(0L)
             return
         }
+        val q = s.queueItems
+        if (q.isEmpty()) return
+
+        if (s.queueRepeatMode == QueueRepeatMode.ALL && s.currentIndex == 0 && q.size > 1) {
+            val (reordered, prevIdx) = QueueOperations.previousWithRepeatAll(q, s.currentIndex)
+            _state.update { it.copy(queueItems = reordered) }
+            startTrackAt(prevIdx)
+            return
+        }
+
+        if (s.queueRepeatMode.windowSize > 0 && s.currentIndex == 0 && q.size > 1) {
+            val (reordered, prevIdx) = QueueOperations.previousWithRepeatX(
+                queue = q,
+                currentIndex = s.currentIndex,
+                repeatNextX = s.queueRepeatMode.windowSize
+            )
+            _state.update { it.copy(queueItems = reordered) }
+            startTrackAt(prevIdx)
+            return
+        }
+
         val prevIdx = (s.currentIndex - 1).coerceAtLeast(0)
         startTrackAt(prevIdx)
     }
@@ -643,7 +767,14 @@ class PlayerController(
     }
 
     fun updateMoodMix(config: MoodMixConfig) {
-        _state.update { it.copy(moodMix = config) }
+        _state.update { s ->
+            val preview = if (config.enabled) {
+                computeMoodMixPreview(s.currentTrack, config, s.sessionHistory)
+            } else {
+                emptyList()
+            }
+            s.copy(moodMix = config, moodMixPreview = preview)
+        }
         preferences.update { it.copy(moodMix = config) }
     }
 

@@ -343,12 +343,20 @@ private fun CompactActionButton(
 @Composable
 private fun MoodMixSheet(viewModel: PureMusicViewModel) {
     val state by viewModel.playerState.collectAsState()
+    val allTracks by viewModel.allTracks.collectAsState()
     val mix = state.moodMix
-    val preview = remember(mix, state.currentTrack) { viewModel.previewMoodMixNext(mix) }
+    val preview = remember(mix, state.currentTrack, state.moodMixPreview, allTracks) {
+        if (!mix.enabled) {
+            emptyList()
+        } else {
+            state.moodMixPreview.ifEmpty { viewModel.previewMoodMixNext(mix) }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -357,9 +365,17 @@ private fun MoodMixSheet(viewModel: PureMusicViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("Personal Mood Mix", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Offline auto-continue from your library", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (mix.enabled) {
+                        "Playing instead of queue • Turn off to resume queue at #1"
+                    } else {
+                        "Offline auto-continue from your library"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Switch(
                 checked = mix.enabled,
@@ -415,10 +431,106 @@ private fun MoodMixSheet(viewModel: PureMusicViewModel) {
             )
         }
 
-        if (preview.isNotEmpty()) {
-            Text("Next Auto-Picks", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            preview.take(3).forEach { t ->
-                Text("• ${t.title} — ${t.artist} (${t.bpm} BPM)", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (mix.enabled) {
+            androidx.compose.material3.HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Up Next in Mood Mix (${preview.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Queue paused",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (preview.isEmpty()) {
+                Text(
+                    text = "No matching tracks available in library yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    preview.forEachIndexed { idx, t ->
+                        val coverBmp = remember(t.coverPath) {
+                            t.coverPath?.let { p -> runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .clickable { viewModel.playerController.playMoodMixTrack(t) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.width(18.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (coverBmp != null) {
+                                    Image(
+                                        bitmap = coverBmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = t.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = buildString {
+                                    append(t.artist)
+                                    if (t.bpm > 0) append(" • ${t.bpm} BPM")
+                                    if (t.genre.isNotBlank()) append(" • ${t.genre}")
+                                }
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = formatMs(t.durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
