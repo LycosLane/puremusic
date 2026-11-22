@@ -2,6 +2,7 @@ package com.lycoslane.puremusic.core.audio
 
 import com.lycoslane.puremusic.core.database.TrackEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -265,5 +266,76 @@ class MoodMixEngineTest {
             config = MoodMixConfig(enabled = true, discoveryWeight = 0.0f)
         )
         assertEquals(2L, picked.first().id)
+    }
+
+    @Test
+    fun filmAndScoreVariantsConsolidateIntoFilmFamily() {
+        val filmVariants = listOf(
+            "Films/Games",
+            "Films/Games/Film Scores",
+            "Films/Games & Film Scores",
+            "Filmmusik",
+            "Soundtrack",
+            "Soundtracks",
+            "Score",
+            "Фильмы/Игры/Саундтреки к фильмам"
+        )
+        for (raw in filmVariants) {
+            val profile = MoodMixEngine.resolveGenreProfile(raw)
+            assertEquals("Expected FILM for $raw", StyleFamily.FILM, profile.primaryFamily)
+            assertTrue("Expected FILM in families for $raw", StyleFamily.FILM in profile.families)
+        }
+        assertTrue(MoodMixEngine.isSameOrRelatedGenre("Filmmusik", "Films/Games/Film Scores"))
+    }
+
+    @Test
+    fun placeholderGenresAreTreatedAsEmptyAndNeverCrossMatch() {
+        val placeholders = listOf("Unbekannt", "Miscellaneous", "Other", "genre")
+        for (raw in placeholders) {
+            val profile = MoodMixEngine.resolveGenreProfile(raw)
+            assertEquals(StyleFamily.OTHER, profile.primaryFamily)
+            assertTrue("Expected empty unknownTokens for $raw", profile.unknownTokens.isEmpty())
+        }
+        assertFalse(MoodMixEngine.isSameOrRelatedGenre("Unbekannt", "Unbekannt"))
+        assertFalse(MoodMixEngine.isSameOrRelatedGenre("Miscellaneous", "Miscellaneous"))
+        assertFalse(MoodMixEngine.isSameOrRelatedGenre("Other", "Other"))
+    }
+
+    @Test
+    fun mashupStaysNeutralAndBreakbeatIsElectronic() {
+        val mashup = MoodMixEngine.resolveGenreProfile("Mashup")
+        assertEquals(StyleFamily.OTHER, mashup.primaryFamily)
+        assertTrue("mashup" in mashup.unknownTokens)
+
+        val breakbeat = MoodMixEngine.resolveGenreProfile("Breakbeat")
+        assertEquals(StyleFamily.ELECTRONIC, breakbeat.primaryFamily)
+        assertEquals(0.78f, breakbeat.intensity, 0.01f)
+    }
+
+    @Test
+    fun triageKeepsUntaggedTrackInSameFolderAndFallsBackGracefullyWhenNoExactMatchExists() {
+        val currentRock = sampleTrack(1, bpm = 128, genre = "Rock", artist = "Band A", folderPath = "/music/mix")
+        val untaggedSameFolder = sampleTrack(2, bpm = 128, genre = "", artist = "Artist B", folderPath = "/music/mix")
+        val conflictingClassical = sampleTrack(3, bpm = 128, genre = "Classical", artist = "Orchestra C", folderPath = "/music/mix")
+
+        val pickedRock = MoodMixEngine.pickNextTracks(
+            currentTrack = currentRock,
+            candidates = listOf(conflictingClassical, untaggedSameFolder),
+            config = MoodMixConfig(enabled = true, discoveryWeight = 0.0f)
+        )
+        assertEquals(2L, pickedRock.first().id)
+
+        // When playing Goa with zero remaining Electronic tracks, fallback picks neighboring / closest-energy candidate
+        val currentGoa = sampleTrack(10, bpm = 138, genre = "Goa", artist = "Psy Act", folderPath = "/music/goa")
+        val popNeighbor = sampleTrack(11, bpm = 132, genre = "Dance-Pop", artist = "Pop Act", folderPath = "/music/pop")
+        val calmAcoustic = sampleTrack(12, bpm = 75, genre = "Acoustic", artist = "Folk Act", folderPath = "/music/folk")
+
+        val fallback = MoodMixEngine.pickNextTracks(
+            currentTrack = currentGoa,
+            candidates = listOf(calmAcoustic, popNeighbor),
+            config = MoodMixConfig(enabled = true, discoveryWeight = 0.2f)
+        )
+        assertEquals(2, fallback.size)
+        assertEquals(11L, fallback.first().id)
     }
 }

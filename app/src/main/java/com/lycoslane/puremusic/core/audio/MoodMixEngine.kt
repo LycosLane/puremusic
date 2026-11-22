@@ -30,6 +30,7 @@ enum class StyleFamily {
     POP,
     ROCK,
     ACOUSTIC,
+    FILM,
     KIDS,
     SPOKEN,
     CLASSICAL,
@@ -215,7 +216,8 @@ object MoodMixEngine {
     private val multiGenreSplitRegex = Regex("""[;/,|+]|\s+&\s+""")
     private val tokenSplitRegex = Regex("""[^\p{L}\p{N}]+""")
     private val stopGenreTokens = setOf(
-        "music", "musik", "song", "songs", "misc", "other", "general", "unknown", "the", "and"
+        "music", "musik", "song", "songs", "misc", "other", "general", "unknown", "the", "and",
+        "unbekannt", "miscellaneous", "genre", "none", "n/a"
     )
 
     // Ordered strictly from isolated/specific compound subgenres to broad umbrella tags.
@@ -225,6 +227,13 @@ object MoodMixEngine {
         GenreRule(listOf("hörspiel", "hoerspiel", "hörbuch", "hoerbuch", "audiobook", "podcast", "spoken", "speech", "comedy", "humour", "satire"), GenreCoord(StyleFamily.SPOKEN, 0.20f)),
         GenreRule(listOf("chamber music", "orchestral", "classical", "klassik", "symphony", "opera", "baroque", "sonata"), GenreCoord(StyleFamily.CLASSICAL, 0.30f)),
         GenreRule(listOf("schlager", "volksmusik", "discofox", "polka"), GenreCoord(StyleFamily.SCHLAGER, 0.62f)),
+
+        // Film, game & score consolidation
+        GenreRule(
+            listOf("film scores", "film score", "filmmusik", "soundtracks", "soundtrack", "films", "film", "ost", "score", "games", "game", "anime", "musical", "фильмы", "игры", "саундтреки"),
+            GenreCoord(StyleFamily.FILM, 0.45f),
+            wordBoundaryKeywords = setOf("ost", "game", "games", "film", "films", "score")
+        ),
 
         // Compound / specific cross-family rules before broad umbrella terms (pop/rock/dance/progressive)
         GenreRule(listOf("hardcore rap", "drill", "crunk", "grime"), GenreCoord(StyleFamily.URBAN, 0.88f), wordBoundaryKeywords = setOf("drill")),
@@ -238,7 +247,7 @@ object MoodMixEngine {
 
         GenreRule(listOf("hyperpop", "electropop", "synthpop", "synth-pop", "new wave"), GenreCoord(StyleFamily.POP, 0.78f)),
         GenreRule(listOf("k-pop", "kpop", "j-pop", "jpop", "dance-pop", "dance pop", "latin pop", "reggaeton", "salsa", "bachata", "merengue", "samba", "ndw"), GenreCoord(StyleFamily.POP, 0.68f), wordBoundaryKeywords = setOf("ndw")),
-        GenreRule(listOf("pop rock", "pop-rock", "soundtrack", "ost", "anime", "musical", "top 40", "game", "latin", "oldies"), GenreCoord(StyleFamily.POP, 0.56f), wordBoundaryKeywords = setOf("ost", "game")),
+        GenreRule(listOf("pop rock", "pop-rock", "top 40", "latin", "oldies"), GenreCoord(StyleFamily.POP, 0.56f)),
         GenreRule(listOf("dream pop", "power ballad", "ballad", "chanson"), GenreCoord(StyleFamily.POP, 0.26f)),
 
         GenreRule(listOf("trap", "deutschrap", "gangsta", "rap"), GenreCoord(StyleFamily.URBAN, 0.75f), wordBoundaryKeywords = setOf("rap")),
@@ -253,6 +262,7 @@ object MoodMixEngine {
         // Electronic (ordered specific -> general)
         GenreRule(listOf("hardstyle", "hardcore", "gabber", "frenchcore", "uptempo", "terror"), GenreCoord(StyleFamily.ELECTRONIC, 0.95f)),
         GenreRule(listOf("drum and bass", "goa trance", "goa", "psytrance", "psy-trance", "full-on", "hardtechno", "hardtrance", "hands up", "handsup", "dubstep", "jungle", "industrial", "rave", "acid", "dnb"), GenreCoord(StyleFamily.ELECTRONIC, 0.84f), wordBoundaryKeywords = setOf("goa", "dnb", "rave", "acid")),
+        GenreRule(listOf("breakbeat"), GenreCoord(StyleFamily.ELECTRONIC, 0.78f)),
         GenreRule(listOf("melodic techno", "euro-techno", "euro-house", "tech house", "future bass", "eurodance", "phonk", "uplifting"), GenreCoord(StyleFamily.ELECTRONIC, 0.76f)),
         GenreRule(listOf("techno"), GenreCoord(StyleFamily.ELECTRONIC, 0.84f)),
         GenreRule(listOf("trance"), GenreCoord(StyleFamily.ELECTRONIC, 0.76f)),
@@ -265,8 +275,8 @@ object MoodMixEngine {
 
         // Acoustic / Jazz / Blues
         GenreRule(listOf("big band", "bebop", "jazz", "blues", "bossa", "swing"), GenreCoord(StyleFamily.ACOUSTIC, 0.36f)),
-        GenreRule(listOf("singer-songwriter", "a cappella", "a capella", "bluegrass", "acoustic", "celtic", "country", "folk"), GenreCoord(StyleFamily.ACOUSTIC, 0.34f)),
-        GenreRule(listOf("instrumental", "score", "tango"), GenreCoord(StyleFamily.ACOUSTIC, 0.28f)),
+        GenreRule(listOf("singer-songwriter", "a cappella", "a capella", "bluegrass", "acoustic", "celtic", "keltisch", "country", "folk"), GenreCoord(StyleFamily.ACOUSTIC, 0.34f)),
+        GenreRule(listOf("instrumental", "tango"), GenreCoord(StyleFamily.ACOUSTIC, 0.28f)),
 
         // Broad single-word umbrellas last
         GenreRule(listOf("rock"), GenreCoord(StyleFamily.ROCK, 0.58f)),
@@ -520,7 +530,10 @@ object MoodMixEngine {
         return pair == setOf(StyleFamily.POP, StyleFamily.ELECTRONIC) ||
             pair == setOf(StyleFamily.POP, StyleFamily.URBAN) ||
             pair == setOf(StyleFamily.POP, StyleFamily.ROCK) ||
-            pair == setOf(StyleFamily.ROCK, StyleFamily.ACOUSTIC)
+            pair == setOf(StyleFamily.ROCK, StyleFamily.ACOUSTIC) ||
+            pair == setOf(StyleFamily.FILM, StyleFamily.POP) ||
+            pair == setOf(StyleFamily.FILM, StyleFamily.ACOUSTIC) ||
+            pair == setOf(StyleFamily.FILM, StyleFamily.CLASSICAL)
     }
 
     private fun scoreCandidate(
@@ -540,6 +553,16 @@ object MoodMixEngine {
         val sharesAnyFamily = curProfile.families.intersect(candProfile.families).isNotEmpty()
         val candHasIsolated = candProfile.families.any { isIsolatedFamily(it) }
         val curHasIsolated = curProfile.families.any { isIsolatedFamily(it) }
+
+        // Compute non-genre context signals early for pragmatic triage of untagged tracks.
+        val curArtists = splitArtistTokens(current.artist) + splitArtistTokens(current.albumArtist)
+        val candArtists = splitArtistTokens(candidate.artist) + splitArtistTokens(candidate.albumArtist)
+        val sharedArtist = curArtists.isNotEmpty() && curArtists.intersect(candArtists).isNotEmpty()
+        val sameComposer = current.composer.isNotBlank() && candidate.composer.equals(current.composer, ignoreCase = true)
+        val sameFolder = current.folderPath.isNotBlank() && candidate.folderPath == current.folderPath
+        val albumSeriesSim = albumSeriesSimilarity(current.album, candidate.album)
+        val sameExactAlbum = current.album.isNotBlank() && candidate.album.equals(current.album, ignoreCase = true)
+        val hasContextLink = sharedArtist || sameFolder || sameExactAlbum || albumSeriesSim >= 0.6f
 
         // 1. Isolated island barrier (Kids, Spoken, Classical, Schlager never leak into other moods)
         if (candHasIsolated && !sharesAnyFamily) {
@@ -563,49 +586,45 @@ object MoodMixEngine {
             score -= (jumpFromCurrent - 0.22f) * 65.0
         }
 
-        // 3. Style family + Discovery slider (Similar <-> Balanced <-> Surprise Me)
+        // 3. Style family + Discovery slider (pragmatic triage: skip when current has no usable genre)
+        val curHasUsableGenre = curProfile.families.isNotEmpty() || curProfile.unknownTokens.isNotEmpty()
+        val candHasUsableGenre = candProfile.families.isNotEmpty() || candProfile.unknownTokens.isNotEmpty()
         val neighborFamily = !sharesAnyFamily && curProfile.families.any { cf ->
             candProfile.families.any { kf -> isNeighboringFamily(cf, kf) }
         }
         val sharedUnknownToken = curProfile.unknownTokens.isNotEmpty() &&
             curProfile.unknownTokens.intersect(candProfile.unknownTokens).isNotEmpty()
-        val eitherUnknown = curProfile.primaryFamily == StyleFamily.OTHER || candProfile.primaryFamily == StyleFamily.OTHER
 
         val curNormGenre = decodeId3Genre(current.genre).trim(';', ' ').lowercase()
         val candNormGenre = decodeId3Genre(candidate.genre).trim(';', ' ').lowercase()
-        val sameExactGenre = curNormGenre.isNotEmpty() && curNormGenre == candNormGenre
+        val sameExactGenre = curHasUsableGenre && candHasUsableGenre &&
+            curNormGenre.isNotEmpty() && curNormGenre == candNormGenre
 
-        if (sharesAnyFamily) {
-            score += 36.0 * (1.0 - 0.65 * w)
-        } else if (sharedUnknownToken) {
-            score += 26.0 * (1.0 - 0.55 * w)
-        } else if (neighborFamily) {
-            score += 12.0 * (1.0 - 0.35 * w)
-        } else if (eitherUnknown) {
-            if (curProfile.primaryFamily != StyleFamily.OTHER && candProfile.primaryFamily == StyleFamily.OTHER) {
-                score -= 6.0 * (1.0 - w)
+        if (curHasUsableGenre) {
+            if (sharesAnyFamily) {
+                score += 36.0 * (1.0 - 0.65 * w)
+            } else if (sharedUnknownToken) {
+                score += 26.0 * (1.0 - 0.55 * w)
+            } else if (neighborFamily) {
+                score += 12.0 * (1.0 - 0.35 * w)
+            } else if (curProfile.primaryFamily == StyleFamily.OTHER || candProfile.primaryFamily == StyleFamily.OTHER) {
+                if (curProfile.primaryFamily != StyleFamily.OTHER && !hasContextLink) {
+                    score -= 6.0 * (1.0 - w)
+                }
+            } else if (!candHasIsolated && !curHasIsolated) {
+                // Surprise Me allows cross-family layer bridges ONLY when energy/intensity matches closely
+                if (w > 0.5f && intensityDiff <= 0.14f) {
+                    score += 18.0 * w
+                } else {
+                    score -= 22.0 * (1.0 - 0.6 * w)
+                }
             }
-        } else if (!candHasIsolated && !curHasIsolated) {
-            // Surprise Me allows cross-family layer bridges ONLY when energy/intensity matches closely
-            if (w > 0.5f && intensityDiff <= 0.14f) {
-                score += 18.0 * w
-            } else {
-                score -= 22.0 * (1.0 - 0.6 * w)
+            if (sameExactGenre) {
+                score += 14.0 * (1.0 - 0.55 * w)
             }
-        }
-        if (sameExactGenre) {
-            score += 14.0 * (1.0 - 0.55 * w)
         }
 
         // 4. Artist, Composer, Folder & Normalized Album Series similarity
-        val curArtists = splitArtistTokens(current.artist) + splitArtistTokens(current.albumArtist)
-        val candArtists = splitArtistTokens(candidate.artist) + splitArtistTokens(candidate.albumArtist)
-        val sharedArtist = curArtists.isNotEmpty() && curArtists.intersect(candArtists).isNotEmpty()
-        val sameComposer = current.composer.isNotBlank() && candidate.composer.equals(current.composer, ignoreCase = true)
-        val sameFolder = current.folderPath.isNotBlank() && candidate.folderPath == current.folderPath
-        val albumSeriesSim = albumSeriesSimilarity(current.album, candidate.album)
-        val sameExactAlbum = current.album.isNotBlank() && candidate.album.equals(current.album, ignoreCase = true)
-
         val closeWeight = (1.0 - 0.85 * w).coerceAtLeast(0.0)
         if (sharedArtist) score += 16.0 * closeWeight
         if (sameComposer) score += 10.0 * closeWeight
@@ -661,6 +680,8 @@ object MoodMixEngine {
         val pb = resolveGenreProfile(b)
         if (pa.families.intersect(pb.families).isNotEmpty()) return true
         if (pa.unknownTokens.isNotEmpty() && pa.unknownTokens.intersect(pb.unknownTokens).isNotEmpty()) return true
+        if (pa.families.isEmpty() && pa.unknownTokens.isEmpty()) return false
+        if (pb.families.isEmpty() && pb.unknownTokens.isEmpty()) return false
         return a.trim().equals(b.trim(), ignoreCase = true) && a.isNotBlank()
     }
 }
