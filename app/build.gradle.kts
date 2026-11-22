@@ -22,8 +22,8 @@ android {
         applicationId = "com.lycoslane.puremusic"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.2.6"
+        versionCode = 10
+        versionName = "0.2.7"
     }
 
     lint {

@@ -18,8 +18,8 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,7 +53,7 @@ import com.lycoslane.puremusic.R
 import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.ui.components.MiniPlayerBar
 import com.lycoslane.puremusic.ui.library.AlbumsScreen
-import com.lycoslane.puremusic.ui.library.ArtistsScreen
+import com.lycoslane.puremusic.ui.library.FindScreen
 import com.lycoslane.puremusic.ui.library.FoldersScreen
 import com.lycoslane.puremusic.ui.library.ListsScreen
 import com.lycoslane.puremusic.ui.nowplaying.NowPlayingScreen
@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 enum class PureMusicTab(val labelRes: Int) {
     NOW_PLAYING(R.string.nav_now_playing),
     FOLDERS(R.string.nav_folders),
-    ARTISTS(R.string.nav_artists),
+    FIND(R.string.nav_find),
     ALBUMS(R.string.nav_albums),
     LISTS(R.string.nav_lists)
 }
@@ -186,7 +186,7 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                         val icon = when (tab) {
                             PureMusicTab.NOW_PLAYING -> Icons.Rounded.PlayCircle
                             PureMusicTab.FOLDERS -> Icons.Rounded.Folder
-                            PureMusicTab.ARTISTS -> Icons.Rounded.Person
+                            PureMusicTab.FIND -> Icons.Rounded.Search
                             PureMusicTab.ALBUMS -> Icons.Rounded.Album
                             PureMusicTab.LISTS -> Icons.Rounded.LibraryMusic
                         }
@@ -226,9 +226,9 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                         viewModel = viewModel,
                         reselectSignal = if (currentTab == PureMusicTab.FOLDERS) tabReselectSignal else 0
                     ) { currentTab = PureMusicTab.NOW_PLAYING }
-                    PureMusicTab.ARTISTS -> ArtistsScreen(
+                    PureMusicTab.FIND -> FindScreen(
                         viewModel = viewModel,
-                        reselectSignal = if (currentTab == PureMusicTab.ARTISTS) tabReselectSignal else 0
+                        reselectSignal = if (currentTab == PureMusicTab.FIND) tabReselectSignal else 0
                     ) { currentTab = PureMusicTab.NOW_PLAYING }
                     PureMusicTab.ALBUMS -> AlbumsScreen(
                         viewModel = viewModel,
