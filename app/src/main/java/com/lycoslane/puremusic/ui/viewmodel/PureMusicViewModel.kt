@@ -143,8 +143,16 @@ class PureMusicViewModel(
     }
 
     fun previewMoodMixNext(config: MoodMixConfig): List<TrackEntity> {
-        val current = playerState.value.currentTrack ?: allTracks.value.firstOrNull() ?: return emptyList()
-        return MoodMixEngine.pickNextTracks(current, allTracks.value, config, limit = 5)
+        val s = playerState.value
+        val current = s.currentTrack ?: allTracks.value.firstOrNull() ?: return emptyList()
+        val excludeIds = s.sessionHistory.takeLast(10).map { it.id }.toSet()
+        return MoodMixEngine.pickNextTracks(
+            currentTrack = current,
+            candidates = allTracks.value,
+            config = config,
+            limit = 7,
+            excludeIds = excludeIds
+        )
     }
 
     fun searchMetadataOnline(query: String) {

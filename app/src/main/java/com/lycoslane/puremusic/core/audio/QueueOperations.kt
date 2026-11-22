@@ -75,6 +75,35 @@ object QueueOperations {
         return mutable to nextIndex
     }
 
+    fun <T> previousWithRepeatX(
+        queue: List<T>,
+        currentIndex: Int,
+        repeatNextX: Int
+    ): Pair<List<T>, Int> {
+        if (queue.isEmpty() || currentIndex !in queue.indices) return queue to currentIndex
+        if (currentIndex > 0) return queue to (currentIndex - 1)
+        if (repeatNextX <= 1 || queue.size <= 1) return queue to currentIndex
+        val sourceIdx = minOf(currentIndex + repeatNextX - 1, queue.lastIndex)
+        if (sourceIdx <= currentIndex) return queue to currentIndex
+        val mutable = queue.toMutableList()
+        val moved = mutable.removeAt(sourceIdx)
+        mutable.add(currentIndex, moved)
+        return mutable to currentIndex
+    }
+
+    fun <T> previousWithRepeatAll(
+        queue: List<T>,
+        currentIndex: Int
+    ): Pair<List<T>, Int> {
+        if (queue.isEmpty() || currentIndex !in queue.indices) return queue to currentIndex
+        if (currentIndex > 0) return queue to (currentIndex - 1)
+        if (queue.size <= 1) return queue to currentIndex
+        val mutable = queue.toMutableList()
+        val last = mutable.removeAt(mutable.lastIndex)
+        mutable.add(0, last)
+        return mutable to 0
+    }
+
     fun <T> shuffleUpcoming(
         queue: List<T>,
         currentIndex: Int,

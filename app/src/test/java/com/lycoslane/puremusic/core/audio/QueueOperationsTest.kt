@@ -87,4 +87,12 @@ class QueueOperationsTest {
         val updated = QueueOperations.moveSelectedAfterCurrent(items, currentIndex = 1, selectedUids = setOf(1L, 5L))
         assertEquals(listOf(2L, 1L, 5L, 3L, 4L), updated.map { it.uid })
     }
+
+    @Test
+    fun previousWithRepeat5OnFirstTrackMovesFifthTrackToSpotOne() {
+        val q = (1L..8L).map { track(it) }
+        val (updated, prevIdx) = QueueOperations.previousWithRepeatX(q, currentIndex = 0, repeatNextX = 5)
+        assertEquals(0, prevIdx)
+        assertEquals(listOf(5L, 1L, 2L, 3L, 4L, 6L, 7L, 8L), updated.map { it.id })
+    }
 }

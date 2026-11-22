@@ -1,11 +1,6 @@
-# PureMusic v0.2.3
+# PureMusic v0.2.4
 
 ## What's New & Fixed
 
-- **Album Playback Resets Modes**: Starting an album (or any non-shuffled queue) automatically clears Shuffle, Repeat Next X, and resets loop mode to Off.
-- **Fixed Album Grouping**: Normalized album title matching and added a "Various Artists" display fallback so multi-artist or varied-tag albums no longer split into separate single-track entries.
-- **Scroll Position Preservation & Tap-to-Top**: Returning from an album detail view now restores your previous scroll position in the Albums grid/list. Tapping the active Albums tab while at the root scrolls smoothly to the top.
-- **Bottom Nav Back Navigation**: Tapping the currently active bottom navigation tab (Folders, Artists, Albums, or Lists) while in a sub-page navigates back within that tab.
-- **MiniPlayerBar Layout**: Moved the Queue button to the left side of the mini player bar, keeping Previous, Play/Pause, and Next controls on the right.
-- **Folders Multi-Select & File Management**: Long-press in Folders to multi-select files and folders, create new folders, rename items, and copy or move selected files and folders across your configured storage folders.
-- **Cleaner Queue Shuffle**: Removed the bottom snackbar notification when shuffling the queue so you can re-shuffle repeatedly without distraction.
+- **Live Mood Mix Playback & Queue-Style Preview**: Activating Mood Mix now immediately displays the next 7 upcoming tracks in a queue-like list and updates them live as you adjust the Familiar/Surprise slider or Energy Flow buttons (Ramp Up, Steady, Cool Down). Mood Mix plays instead of your queue without altering it; turning Mood Mix off lets the current track finish and resumes playback from the first track in your queue.
+- **Repeat X Previous Wrap-Around**: Pressing Previous while on the first track of a Repeat X loop (e.g., Repeat 5) now moves the Xth queue song (e.g., the 5th track) to spot 1 and plays it.
