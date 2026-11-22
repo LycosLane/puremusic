@@ -1,6 +1,7 @@
 package com.lycoslane.puremusic.core.audio
 
 import com.lycoslane.puremusic.core.database.TrackEntity
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 enum class EnergyFlow {
@@ -288,34 +289,60 @@ object MoodMixEngine {
         "remastered", "remaster", "version", "mix", "the", "of", "and", "ost"
     )
 
-    private val boundaryRegexCache: MutableMap<String, Regex> = mutableMapOf()
+    private val artistSplitRegex = Regex("""[,&/]|feat\.|ft\.|\bwith\b|\bx\b""")
+    private val albumParenRegex = Regex("""\([^)]*\)|\[[^\]]*]""")
+    private val albumNumberRegex = Regex("""\b\d+\b""")
+    private val albumPunctRegex = Regex("""[^\p{L}\p{N}\s]""")
+    private val whitespaceRegex = Regex("""\s+""")
+
+    private val wordBoundaryRegexes: Map<String, Regex> =
+        genreRules
+            .flatMap { it.wordBoundaryKeywords }
+            .distinct()
+            .associateWith { kw ->
+                Regex("""(?<![\p{L}\p{N}])""" + Regex.escape(kw) + """(?![\p{L}\p{N}])""")
+            }
+
+    private val emptyGenreProfile = GenreProfile(
+        families = emptySet(),
+        primaryFamily = StyleFamily.OTHER,
+        intensity = 0.50f
+    )
+    private val decodedGenreCache = ConcurrentHashMap<String, String>()
+    private val genreProfileCache = ConcurrentHashMap<String, GenreProfile>()
 
     private fun matchesKeyword(part: String, kw: String, requireWordBoundary: Boolean): Boolean {
         if (part == kw) return true
         if (!requireWordBoundary) return part.contains(kw)
-        val regex = synchronized(boundaryRegexCache) {
-            boundaryRegexCache.getOrPut(kw) {
-                Regex("""(?<![\p{L}\p{N}])""" + Regex.escape(kw) + """(?![\p{L}\p{N}])""")
-            }
-        }
+        val regex = wordBoundaryRegexes[kw] ?: return part.contains(kw)
         return regex.containsMatchIn(part)
     }
 
     internal fun decodeId3Genre(raw: String): String {
+        if (raw.isEmpty()) return ""
+        decodedGenreCache[raw]?.let { return it }
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        trimmed.toIntOrNull()?.let { code ->
-            return id3v1GenreMap[code].orEmpty()
-        }
-        return id3ParenRegex.replace(trimmed) { match ->
-            val code = match.groupValues[1].toIntOrNull()
-            val mapped = if (code != null) id3v1GenreMap[code] else null
-            when {
-                mapped != null -> " $mapped; "
-                code != null && code in 0..191 -> " "
-                else -> match.value
+        val result = if (trimmed.isEmpty()) {
+            ""
+        } else {
+            val numeric = trimmed.toIntOrNull()
+            if (numeric != null) {
+                id3v1GenreMap[numeric].orEmpty()
+            } else {
+                id3ParenRegex.replace(trimmed) { match ->
+                    val code = match.groupValues[1].toIntOrNull()
+                    val mapped = if (code != null) id3v1GenreMap[code] else null
+                    when {
+                        mapped != null -> " $mapped; "
+                        code != null && code in 0..191 -> " "
+                        else -> match.value
+                    }
+                }.trim()
             }
-        }.trim()
+        }
+        if (decodedGenreCache.size > 2048) decodedGenreCache.clear()
+        decodedGenreCache[raw] = result
+        return result
     }
 
     fun pickNextTracks(
@@ -327,95 +354,134 @@ object MoodMixEngine {
         excludeIds: Set<Long> = emptySet(),
         session: MoodMixSessionState = MoodMixSessionState()
     ): List<TrackEntity> {
+        if (limit <= 0 || candidates.isEmpty()) return emptyList()
         val w = config.discoveryWeight.coerceIn(0f, 1f)
-        val nonCurrent = candidates.filter { it.id != currentTrack.id }
-        val pool = nonCurrent.filter { it.id !in excludeIds }.ifEmpty { nonCurrent }
+        val nonCurrent = ArrayList<TrackEntity>(candidates.size)
+        val filteredPool = ArrayList<TrackEntity>(candidates.size)
+        for (track in candidates) {
+            if (track.id == currentTrack.id) continue
+            nonCurrent.add(track)
+            if (track.id !in excludeIds) {
+                filteredPool.add(track)
+            }
+        }
+        val pool = if (filteredPool.isNotEmpty()) filteredPool else nonCurrent
+        if (pool.isEmpty()) return emptyList()
 
-        val artistFallback = buildArtistGenreFallback(nonCurrent + currentTrack)
+        val artistFallback = buildArtistGenreFallback(nonCurrent, currentTrack)
         val curProfile = effectiveGenreProfile(currentTrack, artistFallback)
         val curIntensity = computeTrackIntensity(currentTrack, curProfile)
+        val curArtists = splitArtistTokens(currentTrack.artist) + splitArtistTokens(currentTrack.albumArtist)
+        val curAlbumTokens = normalizedAlbumTokens(currentTrack.album)
+        val curNormGenre = decodeId3Genre(currentTrack.genre).trim(';', ' ').lowercase()
+        val curHasUsableGenre = curProfile.families.isNotEmpty() || curProfile.unknownTokens.isNotEmpty()
+        val curHasIsolated = curProfile.families.any { isIsolatedFamily(it) }
 
-        return pool
-            .asSequence()
-            .map { track ->
-                val candProfile = effectiveGenreProfile(track, artistFallback)
-                val candIntensity = computeTrackIntensity(track, candProfile)
-                val score = scoreCandidate(
-                    current = currentTrack,
-                    candidate = track,
-                    curProfile = curProfile,
-                    candProfile = candProfile,
-                    curIntensity = curIntensity,
-                    candIntensity = candIntensity,
-                    w = w,
-                    config = config,
-                    session = session,
-                    nowMs = nowMs
-                )
-                track to score
+        val baseX = if (session.anchorIntensity >= 0f) session.anchorIntensity else curIntensity
+        val stepDelta = (session.stepCount + 1) * 0.035f
+        val targetX = when (config.energyFlow) {
+            EnergyFlow.RAMP_UP -> (baseX + stepDelta).coerceAtMost(0.96f)
+            EnergyFlow.COOL_DOWN -> (baseX - stepDelta).coerceAtLeast(0.08f)
+            EnergyFlow.STEADY -> baseX
+        }
+
+        val top = ArrayList<Pair<TrackEntity, Double>>(limit + 1)
+        for (track in pool) {
+            val candProfile = effectiveGenreProfile(track, artistFallback)
+            val candIntensity = computeTrackIntensity(track, candProfile)
+            val score = scoreCandidate(
+                current = currentTrack,
+                candidate = track,
+                curProfile = curProfile,
+                candProfile = candProfile,
+                curIntensity = curIntensity,
+                candIntensity = candIntensity,
+                curArtists = curArtists,
+                curAlbumTokens = curAlbumTokens,
+                curNormGenre = curNormGenre,
+                curHasUsableGenre = curHasUsableGenre,
+                curHasIsolated = curHasIsolated,
+                targetX = targetX,
+                w = w,
+                config = config,
+                session = session,
+                nowMs = nowMs
+            )
+            if (top.size < limit || score > top[top.lastIndex].second) {
+                var insertIdx = top.size
+                for (i in top.indices) {
+                    if (score > top[i].second) {
+                        insertIdx = i
+                        break
+                    }
+                }
+                if (insertIdx < limit) {
+                    top.add(insertIdx, track to score)
+                    if (top.size > limit) {
+                        top.removeAt(top.lastIndex)
+                    }
+                }
             }
-            .sortedByDescending { it.second }
-            .take(limit)
-            .map { it.first }
-            .toList()
+        }
+        return top.map { it.first }
     }
 
     fun resolveGenreProfile(rawGenre: String): GenreProfile {
+        if (rawGenre.isEmpty()) return emptyGenreProfile
+        genreProfileCache[rawGenre]?.let { return it }
+
         val decoded = decodeId3Genre(rawGenre)
             .trim()
             .lowercase()
             .replace("drum & bass", "drum and bass")
             .replace("rock & roll", "rock and roll")
             .replace("r & b", "r&b")
-        if (decoded.isEmpty()) {
-            return GenreProfile(
-                families = emptySet(),
-                primaryFamily = StyleFamily.OTHER,
-                intensity = 0.50f
-            )
-        }
+        val profile = if (decoded.isEmpty()) {
+            emptyGenreProfile
+        } else {
+            val parts = decoded.split(multiGenreSplitRegex)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
 
-        val parts = decoded.split(multiGenreSplitRegex)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+            val matchedCoords = mutableListOf<GenreCoord>()
+            val unknownTokens = mutableSetOf<String>()
 
-        val matchedCoords = mutableListOf<GenreCoord>()
-        val unknownTokens = mutableSetOf<String>()
-
-        for (part in parts) {
-            var matched = false
-            for (rule in genreRules) {
-                if (rule.keywords.any { kw -> matchesKeyword(part, kw, kw in rule.wordBoundaryKeywords) }) {
-                    matchedCoords.add(rule.coord)
-                    matched = true
-                    break
+            for (part in parts) {
+                var matched = false
+                for (rule in genreRules) {
+                    if (rule.keywords.any { kw -> matchesKeyword(part, kw, kw in rule.wordBoundaryKeywords) }) {
+                        matchedCoords.add(rule.coord)
+                        matched = true
+                        break
+                    }
+                }
+                if (!matched) {
+                    part.split(tokenSplitRegex)
+                        .map { it.trim() }
+                        .filter { it.length >= 3 && it !in stopGenreTokens }
+                        .forEach { unknownTokens.add(it) }
                 }
             }
-            if (!matched) {
-                part.split(tokenSplitRegex)
-                    .map { it.trim() }
-                    .filter { it.length >= 3 && it !in stopGenreTokens }
-                    .forEach { unknownTokens.add(it) }
+
+            if (matchedCoords.isEmpty()) {
+                GenreProfile(
+                    families = emptySet(),
+                    primaryFamily = StyleFamily.OTHER,
+                    intensity = 0.50f,
+                    unknownTokens = unknownTokens
+                )
+            } else {
+                GenreProfile(
+                    families = matchedCoords.map { it.family }.toSet(),
+                    primaryFamily = matchedCoords.first().family,
+                    intensity = matchedCoords.map { it.intensity }.average().toFloat(),
+                    unknownTokens = unknownTokens
+                )
             }
         }
-
-        if (matchedCoords.isEmpty()) {
-            return GenreProfile(
-                families = emptySet(),
-                primaryFamily = StyleFamily.OTHER,
-                intensity = 0.50f,
-                unknownTokens = unknownTokens
-            )
-        }
-
-        val families = matchedCoords.map { it.family }.toSet()
-        val avgIntensity = matchedCoords.map { it.intensity }.average().toFloat()
-        return GenreProfile(
-            families = families,
-            primaryFamily = matchedCoords.first().family,
-            intensity = avgIntensity,
-            unknownTokens = unknownTokens
-        )
+        if (genreProfileCache.size > 2048) genreProfileCache.clear()
+        genreProfileCache[rawGenre] = profile
+        return profile
     }
 
     fun resolveGenreCoord(rawGenre: String): GenreCoord {
@@ -445,16 +511,21 @@ object MoodMixEngine {
             )
         )
 
-    private fun buildArtistGenreFallback(tracks: List<TrackEntity>): Map<String, GenreProfile> {
+    private fun buildArtistGenreFallback(
+        nonCurrent: List<TrackEntity>,
+        currentTrack: TrackEntity
+    ): Map<String, GenreProfile> {
         val byArtist = mutableMapOf<String, MutableList<GenreProfile>>()
-        for (track in tracks) {
-            if (track.genre.isBlank()) continue
+        fun record(track: TrackEntity) {
+            if (track.genre.isBlank()) return
             val direct = resolveGenreProfile(track.genre)
-            if (direct.primaryFamily == StyleFamily.OTHER) continue
+            if (direct.primaryFamily == StyleFamily.OTHER) return
             for (artistToken in splitArtistTokens(track.artist)) {
                 byArtist.getOrPut(artistToken) { mutableListOf() }.add(direct)
             }
         }
+        for (track in nonCurrent) record(track)
+        record(currentTrack)
         return byArtist.mapValues { (_, profiles) ->
             val familyCounts = mutableMapOf<StyleFamily, Int>()
             for (p in profiles) {
@@ -490,8 +561,10 @@ object MoodMixEngine {
 
     internal fun splitArtistTokens(artist: String): Set<String> {
         if (artist.isBlank()) return emptySet()
-        return artist.lowercase()
-            .split(Regex("""[,&/]|feat\.|ft\.|\bwith\b|\bx\b"""))
+        val lower = artist.trim().lowercase()
+        if (lower == "various" || lower == "various artists" || lower == "unknown artist") return emptySet()
+        return lower
+            .split(artistSplitRegex)
             .map { it.trim() }
             .filter { it.length >= 2 && it != "various" && it != "various artists" && it != "unknown artist" }
             .toSet()
@@ -500,21 +573,28 @@ object MoodMixEngine {
     internal fun normalizedAlbumTokens(album: String): Set<String> {
         if (album.isBlank()) return emptySet()
         val cleaned = album.lowercase()
-            .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
-            .replace(Regex("""\b\d+\b"""), " ")
-            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-        return cleaned.split(Regex("""\s+"""))
+            .let { albumParenRegex.replace(it, " ") }
+            .let { albumNumberRegex.replace(it, " ") }
+            .let { albumPunctRegex.replace(it, " ") }
+        return cleaned.split(whitespaceRegex)
             .map { it.trim() }
             .filter { it.length >= 2 && it !in albumNoiseTokens }
             .toSet()
     }
 
     internal fun albumSeriesSimilarity(albumA: String, albumB: String): Float {
+        if (albumA.isBlank() || albumB.isBlank()) return 0f
         val a = normalizedAlbumTokens(albumA)
+        if (a.isEmpty()) return 0f
+        return albumSeriesSimilarity(a, albumB)
+    }
+
+    private fun albumSeriesSimilarity(tokensA: Set<String>, albumB: String): Float {
+        if (tokensA.isEmpty() || albumB.isBlank()) return 0f
         val b = normalizedAlbumTokens(albumB)
-        if (a.isEmpty() || b.isEmpty()) return 0f
-        val intersection = a.intersect(b).size.toFloat()
-        val union = a.union(b).size.toFloat()
+        if (b.isEmpty()) return 0f
+        val intersection = tokensA.intersect(b).size.toFloat()
+        val union = tokensA.union(b).size.toFloat()
         return if (union > 0f) intersection / union else 0f
     }
 
@@ -543,6 +623,12 @@ object MoodMixEngine {
         candProfile: GenreProfile,
         curIntensity: Float,
         candIntensity: Float,
+        curArtists: Set<String>,
+        curAlbumTokens: Set<String>,
+        curNormGenre: String,
+        curHasUsableGenre: Boolean,
+        curHasIsolated: Boolean,
+        targetX: Float,
         w: Float,
         config: MoodMixConfig,
         session: MoodMixSessionState,
@@ -552,15 +638,17 @@ object MoodMixEngine {
 
         val sharesAnyFamily = curProfile.families.intersect(candProfile.families).isNotEmpty()
         val candHasIsolated = candProfile.families.any { isIsolatedFamily(it) }
-        val curHasIsolated = curProfile.families.any { isIsolatedFamily(it) }
 
         // Compute non-genre context signals early for pragmatic triage of untagged tracks.
-        val curArtists = splitArtistTokens(current.artist) + splitArtistTokens(current.albumArtist)
         val candArtists = splitArtistTokens(candidate.artist) + splitArtistTokens(candidate.albumArtist)
         val sharedArtist = curArtists.isNotEmpty() && curArtists.intersect(candArtists).isNotEmpty()
         val sameComposer = current.composer.isNotBlank() && candidate.composer.equals(current.composer, ignoreCase = true)
         val sameFolder = current.folderPath.isNotBlank() && candidate.folderPath == current.folderPath
-        val albumSeriesSim = albumSeriesSimilarity(current.album, candidate.album)
+        val albumSeriesSim = if (curAlbumTokens.isNotEmpty() && candidate.album.isNotBlank()) {
+            albumSeriesSimilarity(curAlbumTokens, candidate.album)
+        } else {
+            0f
+        }
         val sameExactAlbum = current.album.isNotBlank() && candidate.album.equals(current.album, ignoreCase = true)
         val hasContextLink = sharedArtist || sameFolder || sameExactAlbum || albumSeriesSim >= 0.6f
 
@@ -572,13 +660,6 @@ object MoodMixEngine {
         }
 
         // 2. Slow DJ intensity trajectory across 10-20 songs
-        val baseX = if (session.anchorIntensity >= 0f) session.anchorIntensity else curIntensity
-        val stepDelta = (session.stepCount + 1) * 0.035f
-        val targetX = when (config.energyFlow) {
-            EnergyFlow.RAMP_UP -> (baseX + stepDelta).coerceAtMost(0.96f)
-            EnergyFlow.COOL_DOWN -> (baseX - stepDelta).coerceAtLeast(0.08f)
-            EnergyFlow.STEADY -> baseX
-        }
         val intensityDiff = abs(candIntensity - targetX)
         val jumpFromCurrent = abs(candIntensity - curIntensity)
         score += 30.0 - (intensityDiff * 55.0)
@@ -587,7 +668,6 @@ object MoodMixEngine {
         }
 
         // 3. Style family + Discovery slider (pragmatic triage: skip when current has no usable genre)
-        val curHasUsableGenre = curProfile.families.isNotEmpty() || curProfile.unknownTokens.isNotEmpty()
         val candHasUsableGenre = candProfile.families.isNotEmpty() || candProfile.unknownTokens.isNotEmpty()
         val neighborFamily = !sharesAnyFamily && curProfile.families.any { cf ->
             candProfile.families.any { kf -> isNeighboringFamily(cf, kf) }
@@ -595,7 +675,6 @@ object MoodMixEngine {
         val sharedUnknownToken = curProfile.unknownTokens.isNotEmpty() &&
             curProfile.unknownTokens.intersect(candProfile.unknownTokens).isNotEmpty()
 
-        val curNormGenre = decodeId3Genre(current.genre).trim(';', ' ').lowercase()
         val candNormGenre = decodeId3Genre(candidate.genre).trim(';', ' ').lowercase()
         val sameExactGenre = curHasUsableGenre && candHasUsableGenre &&
             curNormGenre.isNotEmpty() && curNormGenre == candNormGenre

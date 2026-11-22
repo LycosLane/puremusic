@@ -338,4 +338,41 @@ class MoodMixEngineTest {
         assertEquals(2, fallback.size)
         assertEquals(11L, fallback.first().id)
     }
+
+    @Test
+    fun largeLibrary6500TracksCompletesQuickly() {
+        val sampleGenres = listOf(
+            "(3)", "(13)", "Films/Games/Film Scores", "Goa",
+            "Rock", "Pop / Rock", "", "Unbekannt"
+        )
+        val library = List(6500) { idx ->
+            sampleTrack(
+                id = (idx + 1).toLong(),
+                bpm = if (idx % 4 == 0) 90 + (idx % 70) else 0,
+                genre = sampleGenres[idx % sampleGenres.size],
+                artist = "Artist ${(idx % 250) + 1}",
+                album = "Compilation Series Vol. ${(idx % 40) + 1}",
+                folderPath = "/music/folder_${idx % 30}",
+                year = 1995 + (idx % 30)
+            )
+        }
+        val current = library[3] // Goa
+
+        val startNs = System.nanoTime()
+        var lastResult: List<TrackEntity> = emptyList()
+        repeat(3) { step ->
+            lastResult = MoodMixEngine.pickNextTracks(
+                currentTrack = current,
+                candidates = library,
+                config = MoodMixConfig(enabled = true, discoveryWeight = step * 0.4f, energyFlow = EnergyFlow.RAMP_UP),
+                limit = 7,
+                session = MoodMixSessionState(stepCount = step, anchorIntensity = 0.84f)
+            )
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        println("largeLibrary6500TracksCompletesQuickly elapsedMs=$elapsedMs")
+
+        assertEquals(7, lastResult.size)
+        assertTrue("Expected 3 runs over 6500 tracks in < 500ms, took ${elapsedMs}ms", elapsedMs < 500L)
+    }
 }

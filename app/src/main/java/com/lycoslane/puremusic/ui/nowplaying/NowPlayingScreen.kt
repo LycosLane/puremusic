@@ -1,6 +1,5 @@
 package com.lycoslane.puremusic.ui.nowplaying
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -56,6 +55,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -79,6 +78,7 @@ import com.lycoslane.puremusic.core.audio.EqPresets
 import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.ShuffleMode
 import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.ui.components.rememberCoverBitmap
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
 import kotlin.math.roundToInt
@@ -414,11 +414,10 @@ private fun MoodMixSheet(
     val state by viewModel.playerState.collectAsState()
     val allTracks by viewModel.allTracks.collectAsState()
     val mix = state.moodMix
-    val preview = remember(mix, state.currentTrack, state.moodMixPreview, allTracks) {
-        if (!mix.enabled) {
-            emptyList()
-        } else {
-            state.moodMixPreview.ifEmpty { viewModel.previewMoodMixNext(mix) }
+    val preview = if (mix.enabled) state.moodMixPreview else emptyList()
+    LaunchedEffect(mix.enabled, state.currentTrack?.id, allTracks.size) {
+        if (mix.enabled && state.moodMixPreview.isEmpty() && allTracks.isNotEmpty()) {
+            viewModel.playerController.refreshMoodMixPreview()
         }
     }
 
@@ -568,9 +567,7 @@ private fun MoodMixSheet(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     preview.forEachIndexed { idx, t ->
-                        val coverBmp = remember(t.coverPath) {
-                            t.coverPath?.let { p -> runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
-                        }
+                        val coverBmp = rememberCoverBitmap(t.coverPath)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -597,7 +594,7 @@ private fun MoodMixSheet(
                             ) {
                                 if (coverBmp != null) {
                                     Image(
-                                        bitmap = coverBmp.asImageBitmap(),
+                                        bitmap = coverBmp,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()

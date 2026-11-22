@@ -90,6 +90,8 @@ class PlayerController(
     private var allLibraryTracks: List<TrackEntity> = emptyList()
     private var progressJob: Job? = null
     private var crossfadeUiJob: Job? = null
+    private var moodMixPreviewJob: Job? = null
+    private var moodMixPrefsJob: Job? = null
     private var loggedCurrentTrackPlay = false
     private var crossfadeTriggeredForUid: Long? = null
     private var crossfadeCooldownUntilMs: Long = 0L
@@ -212,6 +214,39 @@ class PlayerController(
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    fun refreshMoodMixPreview(debounceMs: Long = 0L) {
+        moodMixPreviewJob?.cancel()
+        val s = _state.value
+        val current = s.currentTrack
+        val config = s.moodMix
+        val history = s.sessionHistory
+        val pool = allLibraryTracks
+        val session = moodMixSession
+        if (!config.enabled || current == null || pool.isEmpty()) {
+            _state.update { it.copy(moodMixPreview = emptyList()) }
+            return
+        }
+        moodMixPreviewJob = scope.launch(Dispatchers.Default) {
+            if (debounceMs > 0L) delay(debounceMs)
+            val excludeIds = history.takeLast(10).map { it.id }.toSet()
+            val preview = MoodMixEngine.pickNextTracks(
+                currentTrack = current,
+                candidates = pool,
+                config = config,
+                limit = 7,
+                excludeIds = excludeIds,
+                session = session
+            )
+            _state.update { latest ->
+                if (latest.moodMix == config && latest.currentTrack?.id == current.id) {
+                    latest.copy(moodMixPreview = preview)
+                } else {
+                    latest
+                }
+            }
+        }
+    }
+
     private fun computeMoodMixPreview(
         current: TrackEntity?,
         config: MoodMixConfig,
@@ -231,10 +266,8 @@ class PlayerController(
 
     fun updateLibraryPool(tracks: List<TrackEntity>) {
         allLibraryTracks = tracks
-        val s = _state.value
-        if (s.moodMix.enabled) {
-            val preview = computeMoodMixPreview(s.currentTrack, s.moodMix, s.sessionHistory)
-            _state.update { it.copy(moodMixPreview = preview) }
+        if (_state.value.moodMix.enabled) {
+            refreshMoodMixPreview()
         }
     }
 
@@ -337,21 +370,19 @@ class PlayerController(
             } else {
                 s.sessionHistory + track
             }
-            val preview = if (s.moodMix.enabled) {
-                computeMoodMixPreview(track, s.moodMix, updatedHistory)
-            } else {
-                emptyList()
-            }
             s.copy(
                 currentTrack = track,
                 currentIndex = index,
                 isPlayingMoodMixTrack = isMoodMixTrack,
-                moodMixPreview = preview,
+                moodMixPreview = if (s.moodMix.enabled) s.moodMixPreview else emptyList(),
                 positionMs = safeSeekMs,
                 durationMs = track.durationMs,
                 sessionHistory = updatedHistory,
                 sessionStartedAtMs = if (s.sessionStartedAtMs == 0L) System.currentTimeMillis() else s.sessionStartedAtMs
             )
+        }
+        if (_state.value.moodMix.enabled) {
+            refreshMoodMixPreview()
         }
 
         val controller = mediaController
@@ -506,16 +537,11 @@ class PlayerController(
             } else {
                 cur.sessionHistory + track
             }
-            val preview = if (cur.moodMix.enabled) {
-                computeMoodMixPreview(track, cur.moodMix, updatedHistory)
-            } else {
-                emptyList()
-            }
             cur.copy(
                 currentTrack = track,
                 currentIndex = index,
                 isPlayingMoodMixTrack = isMoodMixTrack,
-                moodMixPreview = preview,
+                moodMixPreview = if (cur.moodMix.enabled) cur.moodMixPreview else emptyList(),
                 outgoingTrack = outgoingTrack,
                 crossfadeProgress = if (outgoingTrack != null) 0.01f else 0f,
                 positionMs = 0L,
@@ -523,6 +549,9 @@ class PlayerController(
                 sessionHistory = updatedHistory,
                 sessionStartedAtMs = if (cur.sessionStartedAtMs == 0L) System.currentTimeMillis() else cur.sessionStartedAtMs
             )
+        }
+        if (_state.value.moodMix.enabled) {
+            refreshMoodMixPreview()
         }
 
         val args = Bundle().apply {
@@ -896,14 +925,25 @@ class PlayerController(
             moodMixSession = MoodMixSessionState(stepCount = 0, anchorIntensity = anchor)
         }
         _state.update { s ->
-            val preview = if (config.enabled) {
-                computeMoodMixPreview(s.currentTrack, config, s.sessionHistory)
-            } else {
-                emptyList()
-            }
-            s.copy(moodMix = config, moodMixPreview = preview)
+            s.copy(
+                moodMix = config,
+                moodMixPreview = if (config.enabled) s.moodMixPreview else emptyList()
+            )
         }
-        preferences.update { it.copy(moodMix = config) }
+        if (config.enabled) {
+            refreshMoodMixPreview(debounceMs = if (!wasEnabled) 0L else 80L)
+        } else {
+            moodMixPreviewJob?.cancel()
+        }
+        moodMixPrefsJob?.cancel()
+        if (config.enabled != wasEnabled) {
+            preferences.update { it.copy(moodMix = config) }
+        } else {
+            moodMixPrefsJob = scope.launch {
+                delay(200L)
+                preferences.update { it.copy(moodMix = config) }
+            }
+        }
     }
 
     fun updatePartyMode(enabled: Boolean, crossfadeSeconds: Int, bpmMatchEnabled: Boolean) {
