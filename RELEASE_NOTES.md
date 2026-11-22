@@ -1,6 +1,8 @@
-# PureMusic v0.2.4
+# PureMusic v0.2.5
 
-## What's New & Fixed
+## What's New
 
-- **Live Mood Mix Playback & Queue-Style Preview**: Activating Mood Mix now immediately displays the next 7 upcoming tracks in a queue-like list and updates them live as you adjust the Familiar/Surprise slider or Energy Flow buttons (Ramp Up, Steady, Cool Down). Mood Mix plays instead of your queue without altering it; turning Mood Mix off lets the current track finish and resumes playback from the first track in your queue.
-- **Repeat X Previous Wrap-Around**: Pressing Previous while on the first track of a Repeat X loop (e.g., Repeat 5) now moves the Xth queue song (e.g., the 5th track) to spot 1 and plays it.
+- **Lazy Prefix Drill-Down Filter for Artists**: Replaced the long scrolling artist list with a fast prefix drill-down filter:
+  - Top search bar to type directly at any time, plus breadcrumb navigation (`All › B › O`).
+  - Normalized letter buckets on the left (`Ä/Ae → A`, `Ö/Oe → O`, `Ü/Ue → U`, `ß → S`, accents stripped) showing only available next letters.
+  - Up to 3 clickable full-name artist chips on the right of each letter row to jump straight to an artist without further scrolling, plus `+N more ›` to drill down.
