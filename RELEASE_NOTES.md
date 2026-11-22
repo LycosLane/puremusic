@@ -1,8 +1,5 @@
-# PureMusic v0.2.5
+# PureMusic v0.2.6
 
-## What's New
+## What's Improved
 
-- **Lazy Prefix Drill-Down Filter for Artists**: Replaced the long scrolling artist list with a fast prefix drill-down filter:
-  - Top search bar to type directly at any time, plus breadcrumb navigation (`All › B › O`).
-  - Normalized letter buckets on the left (`Ä/Ae → A`, `Ö/Oe → O`, `Ü/Ue → U`, `ß → S`, accents stripped) showing only available next letters.
-  - Up to 3 clickable full-name artist chips on the right of each letter row to jump straight to an artist without further scrolling, plus `+N more ›` to drill down.
+- **Word-Prefix Matching in Artists Filter**: Both the letter drill-down and search bar now match the start of **any word** in an artist's name (e.g., *"The Offspring"* appears under both **O** and **T**, and *"Absolute Beginner"* appears under both **B** and **A** — and typing `"begi"` or `"offspring"` finds them immediately).

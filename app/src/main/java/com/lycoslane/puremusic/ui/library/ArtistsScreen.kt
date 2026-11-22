@@ -50,7 +50,7 @@ import java.text.Normalizer
 
 private data class IndexedArtist(
     val name: String,
-    val norm: String,
+    val tokens: List<String>,
     val tracks: List<TrackEntity>
 )
 
@@ -69,6 +69,14 @@ private fun normalizeArtistPrefix(input: String): String {
         }
     }
     return sb.toString()
+}
+
+private fun tokenizeArtistName(name: String): List<String> {
+    val rawTokens = name.split(Regex("[\\s\\-_/&+.,()\\[\\]]+"))
+        .map { normalizeArtistPrefix(it) }
+        .filter { it.isNotEmpty() }
+    val full = normalizeArtistPrefix(name)
+    return if (full.isNotEmpty() && full !in rawTokens) rawTokens + full else rawTokens
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -116,7 +124,7 @@ fun ArtistsScreen(
         grouped.entries.map { (name, tracks) ->
             IndexedArtist(
                 name = name,
-                norm = normalizeArtistPrefix(name),
+                tokens = tokenizeArtistName(name),
                 tracks = tracks
             )
         }
@@ -168,7 +176,7 @@ fun ArtistsScreen(
     val matchingArtists = remember(indexedArtists, activePrefix, searchQuery) {
         val raw = searchQuery.trim()
         indexedArtists.filter { artist ->
-            artist.norm.startsWith(activePrefix) ||
+            artist.tokens.any { it.startsWith(activePrefix) } ||
                 (raw.isNotEmpty() && artist.name.contains(raw, ignoreCase = true))
         }
     }
@@ -184,12 +192,27 @@ fun ArtistsScreen(
             }
         })
         matchingArtists.forEach { artist ->
-            if (artist.norm.length <= activePrefix.length) {
+            val matchingTokens = artist.tokens.filter { it.startsWith(activePrefix) }
+            if (matchingTokens.isEmpty()) {
+                // Mid-word substring match from search bar
                 exact += artist
             } else {
-                val ch = artist.norm[activePrefix.length].uppercaseChar()
-                val bucket = if (ch in 'A'..'Z') ch else '#'
-                groups.getOrPut(bucket) { mutableListOf() }.add(artist)
+                var addedExact = false
+                val addedBuckets = mutableSetOf<Char>()
+                matchingTokens.forEach { token ->
+                    if (token.length <= activePrefix.length) {
+                        if (!addedExact) {
+                            exact += artist
+                            addedExact = true
+                        }
+                    } else {
+                        val ch = token[activePrefix.length].uppercaseChar()
+                        val bucket = if (ch in 'A'..'Z') ch else '#'
+                        if (addedBuckets.add(bucket)) {
+                            groups.getOrPut(bucket) { mutableListOf() }.add(artist)
+                        }
+                    }
+                }
             }
         }
         exact to groups.entries.map { it.key to it.value.toList() }
