@@ -183,7 +183,7 @@ class PlayerController(
                 currentIndex = idx,
                 shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else ShuffleMode.OFF,
                 loopMode = loopMode ?: LoopMode.OFF,
-                repeatNextX = 0,
+                queueRepeatMode = QueueRepeatMode.OFF,
                 sessionHistory = emptyList(),
                 sessionStartedAtMs = now,
                 sourcePlaylistId = sourcePlaylistId,

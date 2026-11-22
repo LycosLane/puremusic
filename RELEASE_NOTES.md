@@ -1,4 +1,4 @@
-# PureMusic v0.2.2
+# PureMusic v0.2.3
 
 ## What's New & Fixed
 
