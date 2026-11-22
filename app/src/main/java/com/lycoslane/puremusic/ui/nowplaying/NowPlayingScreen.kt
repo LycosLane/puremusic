@@ -1,6 +1,7 @@
 package com.lycoslane.puremusic.ui.nowplaying
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Forward10
@@ -64,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +83,7 @@ import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
 import kotlin.math.roundToInt
 
-private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, METADATA_DIFF }
+private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, PARTY_MODE, METADATA_DIFF }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,32 +103,54 @@ fun NowPlayingScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Hero Album Cover
+        // Hero Album Cover (with smooth dual-cover transition during crossfade)
         Box(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .fillMaxWidth(0.76f)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
-            val bitmap = com.lycoslane.puremusic.ui.components.rememberCoverBitmap(track?.coverPath)
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = track?.album,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
+            val outgoing = state.outgoingTrack
+            val p = if (outgoing != null && state.crossfadeProgress > 0f) {
+                state.crossfadeProgress.coerceIn(0f, 1f)
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    modifier = Modifier.size(72.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                0f
+            }
+
+            if (outgoing != null && p > 0f) {
+                HeroCoverArtCard(
+                    track = outgoing,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = -36.dp.toPx() * p
+                            val s = 1f - 0.12f * p
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.75f * p
+                        }
                 )
             }
+
+            HeroCoverArtCard(
+                track = track,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .let { base ->
+                        if (outgoing != null && p > 0f) {
+                            base.graphicsLayer {
+                                translationX = 48.dp.toPx() * (1f - p)
+                                val s = 0.92f + 0.08f * p
+                                scaleX = s
+                                scaleY = s
+                                alpha = p
+                            }
+                        } else {
+                            base
+                        }
+                    }
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -296,16 +321,57 @@ fun NowPlayingScreen(
     if (activeSheet != ActiveSheet.NONE) {
         ModalBottomSheet(onDismissRequest = { activeSheet = ActiveSheet.NONE }) {
             when (activeSheet) {
-                ActiveSheet.MOOD_MIX -> MoodMixSheet(viewModel)
+                ActiveSheet.MOOD_MIX -> MoodMixSheet(
+                    viewModel = viewModel,
+                    onOpenPartyMode = { activeSheet = ActiveSheet.PARTY_MODE }
+                )
                 ActiveSheet.AUDIO_EQ -> AudioEqEditSheet(
                     viewModel = viewModel,
                     onOpenMetadataDiff = { activeSheet = ActiveSheet.METADATA_DIFF }
                 )
+                ActiveSheet.PARTY_MODE -> Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    com.lycoslane.puremusic.ui.components.PartyModeControlsSection(
+                        enabled = state.partyModeEnabled,
+                        crossfadeSeconds = state.partyCrossfadeSeconds,
+                        bpmMatchEnabled = state.partyBpmMatchEnabled,
+                        onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
                 ActiveSheet.METADATA_DIFF -> track?.let {
                     MetadataDiffSheet(track = it, viewModel = viewModel, onClose = { activeSheet = ActiveSheet.NONE })
                 }
                 ActiveSheet.NONE -> Unit
             }
+        }
+    }
+}
+
+@Composable
+private fun HeroCoverArtCard(track: TrackEntity?, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        val bitmap = com.lycoslane.puremusic.ui.components.rememberCoverBitmap(track?.coverPath)
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = track?.album,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                modifier = Modifier.size(72.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
@@ -341,7 +407,10 @@ private fun CompactActionButton(
 }
 
 @Composable
-private fun MoodMixSheet(viewModel: PureMusicViewModel) {
+private fun MoodMixSheet(
+    viewModel: PureMusicViewModel,
+    onOpenPartyMode: () -> Unit
+) {
     val state by viewModel.playerState.collectAsState()
     val allTracks by viewModel.allTracks.collectAsState()
     val mix = state.moodMix
@@ -366,7 +435,7 @@ private fun MoodMixSheet(viewModel: PureMusicViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Personal Mood Mix", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.mood_mix_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
                     if (mix.enabled) {
                         "Playing instead of queue • Turn off to resume queue at #1"
@@ -383,25 +452,65 @@ private fun MoodMixSheet(viewModel: PureMusicViewModel) {
             )
         }
 
-        // Discovery Slider: Familiar <-> Surprise Me
+        // Discovery Slider: Similar <-> Surprise Me
         Column {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Familiar", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.mood_mix_familiar), style = MaterialTheme.typography.labelMedium)
                 Text(
                     text = when {
-                        mix.discoveryWeight < 0.33f -> "Favorites"
-                        mix.discoveryWeight > 0.66f -> "Rediscover"
-                        else -> "Balanced Mix"
+                        mix.discoveryWeight < 0.33f -> stringResource(R.string.mood_mix_familiar)
+                        mix.discoveryWeight > 0.66f -> stringResource(R.string.mood_mix_surprise)
+                        else -> stringResource(R.string.mood_mix_balanced)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text("Surprise Me", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.mood_mix_surprise), style = MaterialTheme.typography.labelMedium)
             }
             Slider(
                 value = mix.discoveryWeight,
                 onValueChange = { viewModel.playerController.updateMoodMix(mix.copy(discoveryWeight = it)) }
+            )
+        }
+
+        // Stay in Era Toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = stringResource(R.string.mood_mix_stay_in_era),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = stringResource(R.string.mood_mix_stay_in_era_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = mix.stayInEra,
+                onCheckedChange = { viewModel.playerController.updateMoodMix(mix.copy(stayInEra = it)) }
+            )
+        }
+
+        // Prominent Party Mode / Crossfade Entry
+        OutlinedButton(
+            onClick = onOpenPartyMode,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                if (state.partyModeEnabled) {
+                    stringResource(R.string.party_mode_status_on, state.partyCrossfadeSeconds)
+                } else {
+                    stringResource(R.string.party_mode_status_off)
+                }
             )
         }
 
@@ -603,34 +712,37 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
             )
         }
 
-        // EQ Presets
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EqPresets.presets.keys.forEach { presetKey ->
-                FilterChip(
-                    selected = state.eqPreset == presetKey,
-                    onClick = {
-                        val bands = EqPresets.presets[presetKey] ?: listOf(0, 0, 0, 0, 0)
-                        viewModel.playerController.updateEqualizer(true, presetKey, bands)
-                    },
-                    label = { Text(presetKey.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
-                )
-            }
-        }
+        // EQ Presets & 5-Band EQ Sliders (visible only while EQ is enabled; band positions remain saved)
+        AnimatedVisibility(visible = state.eqEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EqPresets.presets.keys.forEach { presetKey ->
+                        FilterChip(
+                            selected = state.eqPreset == presetKey,
+                            onClick = {
+                                val bands = EqPresets.presets[presetKey] ?: listOf(0, 0, 0, 0, 0)
+                                viewModel.playerController.updateEqualizer(true, presetKey, bands)
+                            },
+                            label = { Text(presetKey.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
 
-        // 5-Band EQ Sliders
-        val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
-        state.eqBandsMb.forEachIndexed { idx, levelMb ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(bandLabels.getOrElse(idx) { "" }, modifier = Modifier.weight(0.2f), style = MaterialTheme.typography.labelSmall)
-                Slider(
-                    value = levelMb.toFloat(),
-                    onValueChange = { newVal ->
-                        val updated = state.eqBandsMb.toMutableList().apply { this[idx] = newVal.roundToInt() }
-                        viewModel.playerController.updateEqualizer(true, "custom", updated)
-                    },
-                    valueRange = -1200f..1200f,
-                    modifier = Modifier.weight(0.8f)
-                )
+                val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
+                state.eqBandsMb.forEachIndexed { idx, levelMb ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(bandLabels.getOrElse(idx) { "" }, modifier = Modifier.weight(0.2f), style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = levelMb.toFloat(),
+                            onValueChange = { newVal ->
+                                val updated = state.eqBandsMb.toMutableList().apply { this[idx] = newVal.roundToInt() }
+                                viewModel.playerController.updateEqualizer(true, "custom", updated)
+                            },
+                            valueRange = -1200f..1200f,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+                }
             }
         }
 

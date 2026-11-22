@@ -55,6 +55,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
         const val ACTION_UPDATE_SILENCE_SKIP = "com.lycoslane.puremusic.ACTION_UPDATE_SILENCE_SKIP"
         const val ACTION_CROSSFADE_NEXT = "com.lycoslane.puremusic.ACTION_CROSSFADE_NEXT"
+        const val ACTION_CANCEL_CROSSFADE = "com.lycoslane.puremusic.ACTION_CANCEL_CROSSFADE"
 
         const val EXTRA_EQ_ENABLED = "eq_enabled"
         const val EXTRA_EQ_BANDS = "eq_bands"
@@ -80,6 +81,7 @@ class PlaybackService : MediaSessionService() {
         val CMD_UPDATE_FADE = SessionCommand(ACTION_UPDATE_FADE, Bundle.EMPTY)
         val CMD_UPDATE_SILENCE_SKIP = SessionCommand(ACTION_UPDATE_SILENCE_SKIP, Bundle.EMPTY)
         val CMD_CROSSFADE_NEXT = SessionCommand(ACTION_CROSSFADE_NEXT, Bundle.EMPTY)
+        val CMD_CANCEL_CROSSFADE = SessionCommand(ACTION_CANCEL_CROSSFADE, Bundle.EMPTY)
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -140,6 +142,7 @@ class PlaybackService : MediaSessionService() {
                             .add(CMD_UPDATE_FADE)
                             .add(CMD_UPDATE_SILENCE_SKIP)
                             .add(CMD_CROSSFADE_NEXT)
+                            .add(CMD_CANCEL_CROSSFADE)
                             .build()
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                             .setAvailableSessionCommands(sessionCommands)
@@ -200,6 +203,10 @@ class PlaybackService : MediaSessionService() {
                         }
                         ACTION_CROSSFADE_NEXT -> {
                             startCrossfadeToNext(args)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_CANCEL_CROSSFADE -> {
+                            cancelActiveCrossfade()
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -349,6 +356,7 @@ class PlaybackService : MediaSessionService() {
         crossfadeJob = null
         val out = outgoingDeck
         if (out != null) {
+            out.volume = 0f
             out.stop()
             out.clearMediaItems()
             out.volume = 1f
@@ -433,7 +441,7 @@ class PlaybackService : MediaSessionService() {
                 outgoing.volume = outGain
                 incoming.volume = inGain
                 if (progress >= 1f) break
-                delay(50L)
+                delay(16L)
             }
 
             outgoing.stop()

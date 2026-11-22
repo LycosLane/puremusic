@@ -2,19 +2,22 @@ package com.lycoslane.puremusic.core.audio
 
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.sin
 
 object PartyMixCalculator {
 
     /**
-     * Equal-power crossfade curve (cos/sin) so total perceived loudness stays steady across the transition.
+     * Clipping-free smoothstep S-curve crossfade with gentle midpoint headroom
+     * so summed PCM output (outgoing + incoming) never exceeds 1.0 on loud mastered tracks.
      * Returns Pair(outgoingGain, incomingGain) in [0f, 1f].
      */
     fun equalPowerGains(progress: Float): Pair<Float, Float> {
         val t = progress.coerceIn(0f, 1f)
-        val angle = t * (PI / 2.0)
-        return cos(angle).toFloat() to sin(angle).toFloat()
+        val s = t * t * (3f - 2f * t)
+        val headroom = 1f - 0.12f * sin(t * PI).toFloat()
+        val outGain = ((1f - s) * headroom).coerceIn(0f, 1f)
+        val inGain = (s * headroom).coerceIn(0f, 1f)
+        return outGain to inGain
     }
 
     /**

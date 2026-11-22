@@ -20,9 +20,11 @@
     <string name="artist_role_composer">Komponist</string>
 
     <string name="mood_mix_title">Persönlicher Mood Mix</string>
-    <string name="mood_mix_familiar">Kenne ich</string>
+    <string name="mood_mix_familiar">Ähnlich</string>
     <string name="mood_mix_balanced">Ausgewogen</string>
     <string name="mood_mix_surprise">Überrasch mich</string>
+    <string name="mood_mix_stay_in_era">In gleicher Ära bleiben</string>
+    <string name="mood_mix_stay_in_era_desc">Titel aus einem ähnlichen Erscheinungszeitraum bevorzugen</string>
     <string name="energy_ramp_up">Steigend</string>
     <string name="energy_steady">Gleichmäßig</string>
     <string name="energy_cool_down">Beruhigend</string>
@@ -80,4 +82,10 @@
     <string name="party_mode_crossfade_label">Übergangsdauer: %ds</string>
     <string name="party_mode_bpm_title">Sanfte BPM-Angleichung</string>
     <string name="party_mode_bpm_desc">Passt das Tempo des nächsten Titels bei vorhandenen BPM-Tags (bis 12 %) an</string>
+    <string name="party_mode_chip_off">Übergang</string>
+    <string name="party_mode_chip_on">%ds</string>
+    <string name="party_mode_status_on">Party-Übergang: An (%ds)</string>
+    <string name="party_mode_status_off">Party-Übergang: Aus</string>
+    <string name="smart_mix_builder_title">Smart-Mix-Builder</string>
+    <string name="smart_mix_title">Smart Mix</string>
 </resources>

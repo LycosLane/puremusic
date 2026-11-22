@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -92,6 +93,7 @@ fun QueueScreen(
     var isEditMode by remember { mutableStateOf(false) }
     var selectedUids by remember { mutableStateOf(setOf<Long>()) }
     var quickMenuIndex by remember { mutableStateOf<Int?>(null) }
+    var showPartyModeSheet by remember { mutableStateOf(false) }
 
     BackHandler(enabled = isEditMode) {
         isEditMode = false
@@ -144,15 +146,34 @@ fun QueueScreen(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!isEditMode) {
-                    OutlinedButton(
+                    FilterChip(
+                        selected = state.partyModeEnabled,
+                        onClick = { showPartyModeSheet = true },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = if (state.partyModeEnabled) {
+                                    stringResource(R.string.party_mode_chip_on, state.partyCrossfadeSeconds)
+                                } else {
+                                    stringResource(R.string.party_mode_chip_off)
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    )
+                    IconButton(
                         enabled = upcomingCount >= 2,
                         onClick = {
                             viewModel.playerController.shuffleUpcomingQueue()
                         }
                     ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.shuffle_queue), maxLines = 1)
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = stringResource(R.string.shuffle_queue),
+                            tint = if (upcomingCount >= 2) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        )
                     }
                     IconButton(
                         enabled = state.queueItems.isNotEmpty(),
@@ -465,6 +486,20 @@ fun QueueScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showPartyModeSheet) {
+        ModalBottomSheet(onDismissRequest = { showPartyModeSheet = false }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                com.lycoslane.puremusic.ui.components.PartyModeControlsSection(
+                    enabled = state.partyModeEnabled,
+                    crossfadeSeconds = state.partyCrossfadeSeconds,
+                    bpmMatchEnabled = state.partyBpmMatchEnabled,
+                    onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
+                )
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

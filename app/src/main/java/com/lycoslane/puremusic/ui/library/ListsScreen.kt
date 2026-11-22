@@ -205,7 +205,7 @@ private fun ListsMainPage(
         item {
             SmartEntryRow(
                 icon = Icons.Rounded.Tune,
-                title = "Similar Songs Generator",
+                title = androidx.compose.ui.res.stringResource(com.lycoslane.puremusic.R.string.smart_mix_builder_title),
                 subtitle = "Filter by genre, BPM, and era",
                 onClick = { onOpenPage(ListsPage.SimilarFilter) }
             )
@@ -445,7 +445,7 @@ private fun SimilarSongsFilterPage(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Text(
-                text = "Similar Songs (${matches.size} matches)",
+                text = "${androidx.compose.ui.res.stringResource(com.lycoslane.puremusic.R.string.smart_mix_title)} (${matches.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )

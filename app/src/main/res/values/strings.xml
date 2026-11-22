@@ -20,9 +20,11 @@
     <string name="artist_role_composer">Composer</string>
 
     <string name="mood_mix_title">Personal Mood Mix</string>
-    <string name="mood_mix_familiar">Familiar</string>
-    <string name="mood_mix_balanced">Balanced Mix</string>
+    <string name="mood_mix_familiar">Similar</string>
+    <string name="mood_mix_balanced">Balanced</string>
     <string name="mood_mix_surprise">Surprise Me</string>
+    <string name="mood_mix_stay_in_era">Stay in Era</string>
+    <string name="mood_mix_stay_in_era_desc">Keep tracks within a similar release year range</string>
     <string name="energy_ramp_up">Ramp Up</string>
     <string name="energy_steady">Steady</string>
     <string name="energy_cool_down">Cool Down</string>
@@ -80,4 +82,10 @@
     <string name="party_mode_crossfade_label">Transition Duration: %ds</string>
     <string name="party_mode_bpm_title">Soft BPM Match</string>
     <string name="party_mode_bpm_desc">Match incoming tempo when BPM tags are within 12%</string>
+    <string name="party_mode_chip_off">Crossfade</string>
+    <string name="party_mode_chip_on">%ds</string>
+    <string name="party_mode_status_on">Party Crossfade: On (%ds)</string>
+    <string name="party_mode_status_off">Party Crossfade: Off</string>
+    <string name="smart_mix_builder_title">Smart Mix Builder</string>
+    <string name="smart_mix_title">Smart Mix</string>
 </resources>

@@ -151,7 +151,8 @@ class PureMusicViewModel(
             candidates = allTracks.value,
             config = config,
             limit = 7,
-            excludeIds = excludeIds
+            excludeIds = excludeIds,
+            session = playerController.currentMoodMixSession()
         )
     }
 

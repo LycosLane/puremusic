@@ -93,7 +93,8 @@ class AppPreferences(context: Context) {
             moodMix = MoodMixConfig(
                 enabled = prefs.getBoolean("mood_enabled", false),
                 discoveryWeight = prefs.getFloat("mood_discovery", 0.5f).coerceIn(0f, 1f),
-                energyFlow = flow
+                energyFlow = flow,
+                stayInEra = prefs.getBoolean("mood_stay_in_era", false)
             ),
             partyModeEnabled = prefs.getBoolean("party_mode_enabled", false),
             partyCrossfadeSeconds = prefs.getInt("party_crossfade_sec", 10).coerceIn(2, 15),
@@ -131,6 +132,7 @@ class AppPreferences(context: Context) {
             .putBoolean("mood_enabled", s.moodMix.enabled)
             .putFloat("mood_discovery", s.moodMix.discoveryWeight)
             .putString("mood_energy_flow", s.moodMix.energyFlow.name)
+            .putBoolean("mood_stay_in_era", s.moodMix.stayInEra)
             .putBoolean("party_mode_enabled", s.partyModeEnabled)
             .putInt("party_crossfade_sec", s.partyCrossfadeSeconds.coerceIn(2, 15))
             .putBoolean("party_bpm_match_enabled", s.partyBpmMatchEnabled)

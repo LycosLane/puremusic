@@ -61,12 +61,15 @@ data class PlayerState(
     val partyModeEnabled: Boolean = false,
     val partyCrossfadeSeconds: Int = 10,
     val partyBpmMatchEnabled: Boolean = true,
+    val outgoingTrack: TrackEntity? = null,
+    val crossfadeProgress: Float = 0f,
     val eqEnabled: Boolean = false,
     val eqPreset: String = "flat",
     val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
 ) {
     val queue: List<TrackEntity> get() = queueItems.map { it.track }
     val repeatNextX: Int get() = queueRepeatMode.windowSize
+    val isCrossfading: Boolean get() = outgoingTrack != null && crossfadeProgress in 0.001f..0.999f
 }
 
 class PlayerController(
@@ -86,9 +89,18 @@ class PlayerController(
 
     private var allLibraryTracks: List<TrackEntity> = emptyList()
     private var progressJob: Job? = null
+    private var crossfadeUiJob: Job? = null
     private var loggedCurrentTrackPlay = false
     private var crossfadeTriggeredForUid: Long? = null
     private var crossfadeCooldownUntilMs: Long = 0L
+    private var moodMixSession = MoodMixSessionState()
+
+    private var activeCrossfadeOutgoingTrack: TrackEntity? = null
+    private var activeCrossfadeOutgoingIndex: Int = 0
+    private var activeCrossfadeOutgoingIsMoodMix: Boolean = false
+    private var activeCrossfadeStartPosMs: Long = 0L
+
+    fun currentMoodMixSession(): MoodMixSessionState = moodMixSession
 
     init {
         val prefs = preferences.settings.value
@@ -212,7 +224,8 @@ class PlayerController(
             candidates = allLibraryTracks,
             config = config,
             limit = 7,
-            excludeIds = excludeIds
+            excludeIds = excludeIds,
+            session = moodMixSession
         )
     }
 
@@ -238,6 +251,7 @@ class PlayerController(
         val wrapped = QueueOperations.wrapTracks(working)
         val idx = startIndex.coerceIn(0, wrapped.lastIndex)
         val now = System.currentTimeMillis()
+        moodMixSession = MoodMixSessionState()
         _state.update {
             it.copy(
                 queueItems = wrapped,
@@ -283,16 +297,40 @@ class PlayerController(
         startTrackInternal(track = track, index = index, isMoodMixTrack = false, autoPlay = autoPlay)
     }
 
+    private fun clearCrossfadeUiState(cancelServiceCrossfade: Boolean = false) {
+        crossfadeUiJob?.cancel()
+        crossfadeUiJob = null
+        activeCrossfadeOutgoingTrack = null
+        _state.update { it.copy(outgoingTrack = null, crossfadeProgress = 0f) }
+        if (cancelServiceCrossfade) {
+            mediaController?.sendCustomCommand(PlaybackService.CMD_CANCEL_CROSSFADE, Bundle.EMPTY)
+        }
+    }
+
     private fun startTrackInternal(
         track: TrackEntity,
         index: Int,
         isMoodMixTrack: Boolean,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        initialSeekMs: Long = 0L
     ) {
         loggedCurrentTrackPlay = false
         crossfadeTriggeredForUid = null
         crossfadeCooldownUntilMs = SystemClock.elapsedRealtime() + 2_000L
+        clearCrossfadeUiState()
 
+        if (isMoodMixTrack) {
+            moodMixSession = moodMixSession.copy(
+                stepCount = moodMixSession.stepCount + 1,
+                anchorIntensity = if (moodMixSession.anchorIntensity >= 0f) {
+                    moodMixSession.anchorIntensity
+                } else {
+                    MoodMixEngine.computeTrackIntensity(track)
+                }
+            )
+        }
+
+        val safeSeekMs = initialSeekMs.coerceAtLeast(0L)
         _state.update { s ->
             val updatedHistory = if (s.sessionHistory.lastOrNull()?.id == track.id) {
                 s.sessionHistory
@@ -309,7 +347,7 @@ class PlayerController(
                 currentIndex = index,
                 isPlayingMoodMixTrack = isMoodMixTrack,
                 moodMixPreview = preview,
-                positionMs = 0L,
+                positionMs = safeSeekMs,
                 durationMs = track.durationMs,
                 sessionHistory = updatedHistory,
                 sessionStartedAtMs = if (s.sessionStartedAtMs == 0L) System.currentTimeMillis() else s.sessionStartedAtMs
@@ -352,8 +390,12 @@ class PlayerController(
             )
         }
 
-        sendFadeCommand(track, 0L)
-        controller.setMediaItem(builder.build())
+        sendFadeCommand(track, safeSeekMs)
+        if (safeSeekMs > 0L) {
+            controller.setMediaItem(builder.build(), safeSeekMs)
+        } else {
+            controller.setMediaItem(builder.build())
+        }
         applyPlaybackParameters()
         controller.prepare()
         if (autoPlay) {
@@ -370,6 +412,19 @@ class PlayerController(
 
     fun seekBy(deltaMs: Long) {
         val controller = mediaController ?: return
+        val prevTrack = activeCrossfadeOutgoingTrack
+        if (deltaMs < 0L && prevTrack != null && _state.value.outgoingTrack != null) {
+            val rewindTargetMs = (activeCrossfadeStartPosMs - 4_000L).coerceAtLeast(0L)
+            startTrackInternal(
+                track = prevTrack,
+                index = activeCrossfadeOutgoingIndex,
+                isMoodMixTrack = activeCrossfadeOutgoingIsMoodMix,
+                autoPlay = _state.value.isPlaying,
+                initialSeekMs = rewindTargetMs
+            )
+            return
+        }
+        clearCrossfadeUiState(cancelServiceCrossfade = true)
         val target = (controller.currentPosition + deltaMs).coerceIn(0L, controller.duration.coerceAtLeast(0L))
         controller.seekTo(target)
         _state.update { it.copy(positionMs = target) }
@@ -378,6 +433,7 @@ class PlayerController(
 
     fun seekTo(positionMs: Long) {
         val controller = mediaController ?: return
+        clearCrossfadeUiState(cancelServiceCrossfade = true)
         val clamped = positionMs.coerceAtLeast(0L)
         controller.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
@@ -412,6 +468,22 @@ class PlayerController(
         crossfadeCooldownUntilMs = SystemClock.elapsedRealtime() + 2_000L
 
         val s = _state.value
+        val prevIndex = s.currentIndex
+        val prevIsMoodMix = s.isPlayingMoodMixTrack
+        val prevPosMs = controller.currentPosition.coerceAtLeast(0L)
+        val crossfadeMs = s.partyCrossfadeSeconds.coerceIn(2, 15) * 1000L
+
+        if (isMoodMixTrack) {
+            moodMixSession = moodMixSession.copy(
+                stepCount = moodMixSession.stepCount + 1,
+                anchorIntensity = if (moodMixSession.anchorIntensity >= 0f) {
+                    moodMixSession.anchorIntensity
+                } else {
+                    MoodMixEngine.computeTrackIntensity(track)
+                }
+            )
+        }
+
         val initialSpeed = if (s.partyBpmMatchEnabled) {
             PartyMixCalculator.computeInitialBpmMatchSpeed(
                 outgoingBpm = outgoingTrack?.bpm ?: 0,
@@ -422,6 +494,11 @@ class PlayerController(
             s.speed
         }
         val pitchFactor = 2.0.pow(s.pitchSemitones / 12.0).toFloat()
+
+        activeCrossfadeOutgoingTrack = outgoingTrack
+        activeCrossfadeOutgoingIndex = prevIndex
+        activeCrossfadeOutgoingIsMoodMix = prevIsMoodMix
+        activeCrossfadeStartPosMs = prevPosMs
 
         _state.update { cur ->
             val updatedHistory = if (cur.sessionHistory.lastOrNull()?.id == track.id) {
@@ -439,6 +516,8 @@ class PlayerController(
                 currentIndex = index,
                 isPlayingMoodMixTrack = isMoodMixTrack,
                 moodMixPreview = preview,
+                outgoingTrack = outgoingTrack,
+                crossfadeProgress = if (outgoingTrack != null) 0.01f else 0f,
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 sessionHistory = updatedHistory,
@@ -457,20 +536,50 @@ class PlayerController(
             putLong(PlaybackService.EXTRA_TRACK_DURATION_MS, track.durationMs)
             putLong(PlaybackService.EXTRA_FADE_IN_MS, track.fadeInMs)
             putLong(PlaybackService.EXTRA_FADE_OUT_MS, track.fadeOutMs)
-            putLong(PlaybackService.EXTRA_CROSSFADE_MS, s.partyCrossfadeSeconds.coerceIn(2, 15) * 1000L)
+            putLong(PlaybackService.EXTRA_CROSSFADE_MS, crossfadeMs)
             putFloat(PlaybackService.EXTRA_INITIAL_SPEED, initialSpeed)
             putFloat(PlaybackService.EXTRA_TARGET_SPEED, s.speed)
             putFloat(PlaybackService.EXTRA_PITCH_FACTOR, pitchFactor)
         }
         controller.sendCustomCommand(PlaybackService.CMD_CROSSFADE_NEXT, args)
+
+        crossfadeUiJob?.cancel()
+        if (outgoingTrack != null) {
+            crossfadeUiJob = scope.launch {
+                val startElapsed = SystemClock.elapsedRealtime()
+                while (isActive) {
+                    val p = ((SystemClock.elapsedRealtime() - startElapsed).toFloat() / crossfadeMs.toFloat())
+                        .coerceIn(0.01f, 1f)
+                    _state.update { it.copy(crossfadeProgress = p) }
+                    if (p >= 1f) break
+                    delay(32L)
+                }
+                activeCrossfadeOutgoingTrack = null
+                _state.update { it.copy(outgoingTrack = null, crossfadeProgress = 0f) }
+            }
+        }
     }
 
     fun nextTrack(userSkipped: Boolean = true, useCrossfade: Boolean = false) {
         val s = _state.value
         val current = s.currentTrack
-        if (userSkipped && !loggedCurrentTrackPlay && current != null) {
-            scope.launch(Dispatchers.IO) {
-                dao.updateTrack(current.copy(skipCount = current.skipCount + 1))
+        if (userSkipped && current != null) {
+            if (!loggedCurrentTrackPlay) {
+                scope.launch(Dispatchers.IO) {
+                    dao.updateTrack(current.copy(skipCount = current.skipCount + 1))
+                }
+            }
+            if (s.isPlayingMoodMixTrack || s.moodMix.enabled) {
+                val artistTokens = MoodMixEngine.splitArtistTokens(current.artist)
+                val genreNorm = current.genre.trim().lowercase()
+                moodMixSession = moodMixSession.copy(
+                    dislikedArtists = moodMixSession.dislikedArtists + artistTokens,
+                    dislikedGenres = if (genreNorm.isNotEmpty()) {
+                        moodMixSession.dislikedGenres + genreNorm
+                    } else {
+                        moodMixSession.dislikedGenres
+                    }
+                )
             }
         }
         val q = s.queueItems
@@ -572,6 +681,18 @@ class PlayerController(
 
     fun previousTrack() {
         val s = _state.value
+        val prevCrossfadeTrack = activeCrossfadeOutgoingTrack
+        if (prevCrossfadeTrack != null && s.outgoingTrack != null) {
+            val rewindTargetMs = (activeCrossfadeStartPosMs - 4_000L).coerceAtLeast(0L)
+            startTrackInternal(
+                track = prevCrossfadeTrack,
+                index = activeCrossfadeOutgoingIndex,
+                isMoodMixTrack = activeCrossfadeOutgoingIsMoodMix,
+                autoPlay = s.isPlaying,
+                initialSeekMs = rewindTargetMs
+            )
+            return
+        }
         val pos = mediaController?.currentPosition ?: s.positionMs
         if (pos > 4000L) {
             seekTo(0L)
@@ -767,6 +888,13 @@ class PlayerController(
     }
 
     fun updateMoodMix(config: MoodMixConfig) {
+        val wasEnabled = _state.value.moodMix.enabled
+        if (!config.enabled) {
+            moodMixSession = MoodMixSessionState()
+        } else if (!wasEnabled) {
+            val anchor = _state.value.currentTrack?.let { MoodMixEngine.computeTrackIntensity(it) } ?: -1f
+            moodMixSession = MoodMixSessionState(stepCount = 0, anchorIntensity = anchor)
+        }
         _state.update { s ->
             val preview = if (config.enabled) {
                 computeMoodMixPreview(s.currentTrack, config, s.sessionHistory)
@@ -841,6 +969,7 @@ class PlayerController(
 
     fun release() {
         progressJob?.cancel()
+        crossfadeUiJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaController = null
