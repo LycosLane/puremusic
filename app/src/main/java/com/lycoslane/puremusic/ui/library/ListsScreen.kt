@@ -66,8 +66,18 @@ private sealed interface ListsPage {
 }
 
 @Composable
-fun ListsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+fun ListsScreen(
+    viewModel: PureMusicViewModel,
+    reselectSignal: Int = 0,
+    onNavigateNowPlaying: () -> Unit
+) {
     var page by remember { mutableStateOf<ListsPage>(ListsPage.Main) }
+
+    androidx.compose.runtime.LaunchedEffect(reselectSignal) {
+        if (reselectSignal > 0 && page != ListsPage.Main) {
+            page = ListsPage.Main
+        }
+    }
 
     BackHandler(enabled = page != ListsPage.Main) {
         page = ListsPage.Main

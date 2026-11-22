@@ -147,10 +147,7 @@ fun QueueScreen(
                     OutlinedButton(
                         enabled = upcomingCount >= 2,
                         onClick = {
-                            val count = viewModel.playerController.shuffleUpcomingQueue()
-                            if (count >= 2) {
-                                onShowMessage(shuffledMsgTemplate.format(count))
-                            }
+                            viewModel.playerController.shuffleUpcomingQueue()
                         }
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))

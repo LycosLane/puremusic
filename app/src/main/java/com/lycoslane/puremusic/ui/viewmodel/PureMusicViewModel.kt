@@ -238,4 +238,45 @@ class PureMusicViewModel(
             _statusMessage.value = if (ok) "Backup imported successfully" else "Backup import failed"
         }
     }
+
+    suspend fun getSafFolders(): List<com.lycoslane.puremusic.core.local.SafFolderNode> =
+        repository.listSafFolders(settings.value.musicRootPaths)
+
+    fun createFolder(parentFolderPath: String, name: String) {
+        viewModelScope.launch {
+            val ok = repository.createSafFolder(settings.value.musicRootPaths, parentFolderPath, name)
+            if (ok) scanLibrary()
+            _statusMessage.value = if (ok) "Created folder '$name'" else "Could not create folder"
+        }
+    }
+
+    fun renameFileOrFolder(track: TrackEntity?, folderPath: String?, newName: String) {
+        viewModelScope.launch {
+            val ok = repository.renameSafItem(settings.value.musicRootPaths, track, folderPath, newName)
+            if (ok) {
+                scanLibrary()
+            } else {
+                _statusMessage.value = "Rename failed"
+            }
+        }
+    }
+
+    fun moveOrCopyItems(
+        tracks: List<TrackEntity>,
+        folderPaths: List<String>,
+        targetFolderPath: String,
+        isMove: Boolean
+    ) {
+        viewModelScope.launch {
+            val count = repository.moveOrCopySafItems(
+                settings.value.musicRootPaths, tracks, folderPaths, targetFolderPath, isMove
+            )
+            if (count > 0) {
+                scanLibrary()
+                _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
+            } else {
+                _statusMessage.value = if (isMove) "Move failed" else "Copy failed"
+            }
+        }
+    }
 }

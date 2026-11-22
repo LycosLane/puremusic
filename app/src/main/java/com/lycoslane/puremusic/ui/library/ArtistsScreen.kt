@@ -36,10 +36,20 @@ import com.lycoslane.puremusic.ui.viewmodel.ArtistRole
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 
 @Composable
-fun ArtistsScreen(viewModel: PureMusicViewModel, onNavigateNowPlaying: () -> Unit) {
+fun ArtistsScreen(
+    viewModel: PureMusicViewModel,
+    reselectSignal: Int = 0,
+    onNavigateNowPlaying: () -> Unit
+) {
     val allTracks by viewModel.allTracks.collectAsState()
     val role by viewModel.artistRole.collectAsState()
     var selectedArtist by remember(role) { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(reselectSignal) {
+        if (reselectSignal > 0 && selectedArtist != null) {
+            selectedArtist = null
+        }
+    }
 
     BackHandler(enabled = selectedArtist != null) {
         selectedArtist = null

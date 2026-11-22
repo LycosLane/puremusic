@@ -1,8 +1,11 @@
-## PureMusic v0.2.1 - Queue Edit Mode, Swipe-to-Remove, Full-Screen Settings & UI Polish
+# PureMusic v0.2.2
 
-### What's Changed
-* **Queue Edit Mode & Multi-Select:** Added a dedicated Edit mode in the Queue view (switchable via Edit icon or long-press) with multi-selection, batch Move Up / Move Down / Play Next / Delete actions, and a long-press Quick Menu (mark this & above, mark this & below, mark same artist/composer/album, or remove all by artist).
-* **Swipe-to-Remove with Resistance:** Replaced the accidental `X` delete button in Queue Play/View mode with an explicit end-to-start swipe gesture (45% width threshold, haptic feedback, and clear "Remove" indicator).
-* **Thumbnails Everywhere & Up-Next Preview:** Added album artwork thumbnails to Queue items and track rows in folders/playlists, plus an optional "Up Next" sneak-preview bar above player controls (configurable in Settings).
-* **Full-Screen Settings & Branded Header:** Converted Settings from a bottom sheet into a full-screen page with Back navigation, replaced the "Now" top bar title with the PureMusic logo and app name, and moved the Queue shortcut button into the persistent `MiniPlayerBar`.
-* **Smart Single-Folder Entry:** Hierarchical folder browsing now enters directly into the folder contents when only one root folder is configured.
+## What's New & Fixed
+
+- **Album Playback Resets Modes**: Starting an album (or any non-shuffled queue) automatically clears Shuffle, Repeat Next X, and resets loop mode to Off.
+- **Fixed Album Grouping**: Normalized album title matching and added a "Various Artists" display fallback so multi-artist or varied-tag albums no longer split into separate single-track entries.
+- **Scroll Position Preservation & Tap-to-Top**: Returning from an album detail view now restores your previous scroll position in the Albums grid/list. Tapping the active Albums tab while at the root scrolls smoothly to the top.
+- **Bottom Nav Back Navigation**: Tapping the currently active bottom navigation tab (Folders, Artists, Albums, or Lists) while in a sub-page navigates back within that tab.
+- **MiniPlayerBar Layout**: Moved the Queue button to the left side of the mini player bar, keeping Previous, Play/Pause, and Next controls on the right.
+- **Folders Multi-Select & File Management**: Long-press in Folders to multi-select files and folders, create new folders, rename items, and copy or move selected files and folders across your configured storage folders.
+- **Cleaner Queue Shuffle**: Removed the bottom snackbar notification when shuffling the queue so you can re-shuffle repeatedly without distraction.

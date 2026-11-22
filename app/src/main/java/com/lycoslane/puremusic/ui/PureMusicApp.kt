@@ -75,6 +75,7 @@ enum class PureMusicTab(val labelRes: Int) {
 @Composable
 fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> Unit) {
     var currentTab by remember { mutableStateOf(PureMusicTab.NOW_PLAYING) }
+    var tabReselectSignal by remember { mutableStateOf(0) }
     var showQueueScreen by remember { mutableStateOf(false) }
     var showSaveQueueDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -192,8 +193,12 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                         NavigationBarItem(
                             selected = !showQueueScreen && currentTab == tab,
                             onClick = {
-                                showQueueScreen = false
-                                currentTab = tab
+                                if (!showQueueScreen && currentTab == tab) {
+                                    tabReselectSignal++
+                                } else {
+                                    showQueueScreen = false
+                                    currentTab = tab
+                                }
                             },
                             icon = { Icon(icon, contentDescription = stringResource(tab.labelRes)) },
                             label = { Text(stringResource(tab.labelRes)) }
@@ -217,10 +222,22 @@ fun PureMusicApp(viewModel: PureMusicViewModel, onLanguageChanged: (String) -> U
                         viewModel = viewModel,
                         onOpenQueue = { showQueueScreen = true }
                     )
-                    PureMusicTab.FOLDERS -> FoldersScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                    PureMusicTab.ARTISTS -> ArtistsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                    PureMusicTab.ALBUMS -> AlbumsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
-                    PureMusicTab.LISTS -> ListsScreen(viewModel) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.FOLDERS -> FoldersScreen(
+                        viewModel = viewModel,
+                        reselectSignal = if (currentTab == PureMusicTab.FOLDERS) tabReselectSignal else 0
+                    ) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.ARTISTS -> ArtistsScreen(
+                        viewModel = viewModel,
+                        reselectSignal = if (currentTab == PureMusicTab.ARTISTS) tabReselectSignal else 0
+                    ) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.ALBUMS -> AlbumsScreen(
+                        viewModel = viewModel,
+                        reselectSignal = if (currentTab == PureMusicTab.ALBUMS) tabReselectSignal else 0
+                    ) { currentTab = PureMusicTab.NOW_PLAYING }
+                    PureMusicTab.LISTS -> ListsScreen(
+                        viewModel = viewModel,
+                        reselectSignal = if (currentTab == PureMusicTab.LISTS) tabReselectSignal else 0
+                    ) { currentTab = PureMusicTab.NOW_PLAYING }
                 }
             }
         }

@@ -181,8 +181,9 @@ class PlayerController(
             it.copy(
                 queueItems = wrapped,
                 currentIndex = idx,
-                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else it.shuffleMode,
-                loopMode = loopMode ?: it.loopMode,
+                shuffleMode = if (shuffleQueue) ShuffleMode.QUEUE else ShuffleMode.OFF,
+                loopMode = loopMode ?: LoopMode.OFF,
+                repeatNextX = 0,
                 sessionHistory = emptyList(),
                 sessionStartedAtMs = now,
                 sourcePlaylistId = sourcePlaylistId,
