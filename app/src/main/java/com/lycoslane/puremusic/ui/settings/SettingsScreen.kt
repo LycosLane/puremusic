@@ -202,6 +202,15 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            com.lycoslane.puremusic.ui.components.PartyModeControlsSection(
+                enabled = settings.partyModeEnabled,
+                crossfadeSeconds = settings.partyCrossfadeSeconds,
+                bpmMatchEnabled = settings.partyBpmMatchEnabled,
+                onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
+            )
+
+            HorizontalDivider()
+
             // Language (English default + German switch)
             Text("Language", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

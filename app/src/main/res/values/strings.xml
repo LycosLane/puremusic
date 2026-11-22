@@ -73,4 +73,10 @@
     <string name="queue_mark_same_composer">Mark same composer (%s)</string>
     <string name="queue_mark_same_album">Mark same album (%s)</string>
     <string name="queue_delete_all_artist">Remove all by %s</string>
+
+    <string name="party_mode_title">Party Mode (DJ Crossfade)</string>
+    <string name="party_mode_desc">Overlap the end of the current track with the start of the next track</string>
+    <string name="party_mode_crossfade_label">Transition Duration: %ds</string>
+    <string name="party_mode_bpm_title">Soft BPM Match</string>
+    <string name="party_mode_bpm_desc">Match incoming tempo when BPM tags are within 12%</string>
 </resources>

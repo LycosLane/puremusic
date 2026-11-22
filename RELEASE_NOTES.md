@@ -1,8 +1,6 @@
-## PureMusic v0.2.1 - Queue Edit Mode, Swipe-to-Remove, Full-Screen Settings & UI Polish
+## PureMusic v0.3.0 - Party Mode (DJ Crossfade & BPM Match) and Bluetooth Audio Fix
 
 ### What's Changed
-* **Queue Edit Mode & Multi-Select:** Added a dedicated Edit mode in the Queue view (switchable via Edit icon or long-press) with multi-selection, batch Move Up / Move Down / Play Next / Delete actions, and a long-press Quick Menu (mark this & above, mark this & below, mark same artist/composer/album, or remove all by artist).
-* **Swipe-to-Remove with Resistance:** Replaced the accidental `X` delete button in Queue Play/View mode with an explicit end-to-start swipe gesture (45% width threshold, haptic feedback, and clear "Remove" indicator).
-* **Thumbnails Everywhere & Up-Next Preview:** Added album artwork thumbnails to Queue items and track rows in folders/playlists, plus an optional "Up Next" sneak-preview bar above player controls (configurable in Settings).
-* **Full-Screen Settings & Branded Header:** Converted Settings from a bottom sheet into a full-screen page with Back navigation, replaced the "Now" top bar title with the PureMusic logo and app name, and moved the Queue shortcut button into the persistent `MiniPlayerBar`.
-* **Smart Single-Folder Entry:** Hierarchical folder browsing now enters directly into the folder contents when only one root folder is configured.
+* **Party Mode (Dual-Deck DJ Crossfade):** Added an optional Party Mode with an adjustable transition duration (`2s - 15s`, default `10s`) using a dual-deck equal-power crossfade curve so the next track overlaps smoothly while the current track fades out.
+* **Optional Soft BPM Matching:** When both tracks have `TBPM` tags within 12% (including half/double-time ratios), the incoming track starts tempo-matched without changing pitch and glides back to original playback speed after the transition.
+* **Bluetooth / Car Audio Dropout Fix:** Prevented `EqualizerManager` from attaching native `Equalizer` effects when EQ is disabled, bypassed `FadeAudioProcessor` when no fade/silence effect is active, guarded against inaccurate VBR duration muting, added `onAudioSessionIdChanged` + transient error recovery in `PlaybackService`, and requested `POST_NOTIFICATIONS` on Android 13+.

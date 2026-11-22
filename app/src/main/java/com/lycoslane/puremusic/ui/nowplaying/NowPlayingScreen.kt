@@ -287,7 +287,7 @@ fun NowPlayingScreen(
             CompactActionButton(
                 icon = Icons.Rounded.Equalizer,
                 label = "Audio/EQ",
-                active = state.eqEnabled || state.pitchSemitones != 0,
+                active = state.eqEnabled || state.pitchSemitones != 0 || state.partyModeEnabled,
                 onClick = { activeSheet = ActiveSheet.AUDIO_EQ }
             )
         }
@@ -552,6 +552,13 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
                 onCheckedChange = { viewModel.playerController.setSkipIntroOutroSilence(it) }
             )
         }
+
+        com.lycoslane.puremusic.ui.components.PartyModeControlsSection(
+            enabled = state.partyModeEnabled,
+            crossfadeSeconds = state.partyCrossfadeSeconds,
+            bpmMatchEnabled = state.partyBpmMatchEnabled,
+            onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
+        )
 
         // Non-Destructive Trim & Fade
         if (track != null) {

@@ -25,6 +25,7 @@
 * **Similar Songs Generator:** Modular filter for related genre clusters, BPM tolerance, and era/year ranges.
 
 ### Audio DSP, Equalizer & Metadata Tagging
+* **Party Mode (DJ Crossfade & Soft BPM Match):** Dual-deck equal-power crossfade transitions (`2s - 15s`) with optional soft tempo matching based on `TBPM` tags.
 * **Equalizer & Audio Effects:** 5-band EQ with presets, glitch-free software **Pitch Shift** (`-12` to `+12` semitones), fine **Speed** (`0.50x` to `2.00x`), and **Intro/Outro-Only Silence Skip**.
 * **Non-Destructive Track Editing:** Per-track Start/End Trim and Fade-In/Fade-Out (`0-10s`) applied live in the PCM audio pipeline without altering original files.
 * **Online Metadata Diff & Direct MP3 Tag Writing:** Search online metadata, compare field-by-field, and write approved tags and cover art directly back into `.mp3` ID3v2.3 tags while preserving untouched frames.

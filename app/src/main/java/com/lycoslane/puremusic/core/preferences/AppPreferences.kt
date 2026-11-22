@@ -32,6 +32,10 @@ data class AppSettings(
     val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     // Mood Mix
     val moodMix: MoodMixConfig = MoodMixConfig(),
+    // Party Mode (DJ Crossfade + Optional Soft BPM Match)
+    val partyModeEnabled: Boolean = false,
+    val partyCrossfadeSeconds: Int = 10,
+    val partyBpmMatchEnabled: Boolean = true,
     // Play tracking threshold
     val playThresholdPercent: Int = 50,
     val playThresholdMinSeconds: Int = 30,
@@ -91,6 +95,9 @@ class AppPreferences(context: Context) {
                 discoveryWeight = prefs.getFloat("mood_discovery", 0.5f).coerceIn(0f, 1f),
                 energyFlow = flow
             ),
+            partyModeEnabled = prefs.getBoolean("party_mode_enabled", false),
+            partyCrossfadeSeconds = prefs.getInt("party_crossfade_sec", 10).coerceIn(2, 15),
+            partyBpmMatchEnabled = prefs.getBoolean("party_bpm_match_enabled", true),
             playThresholdPercent = prefs.getInt("play_threshold_pct", 50).coerceIn(10, 95),
             playThresholdMinSeconds = prefs.getInt("play_threshold_sec", 30).coerceIn(5, 120),
             musicRootPaths = prefs.getStringSet("music_roots", emptySet()) ?: emptySet()
@@ -124,6 +131,9 @@ class AppPreferences(context: Context) {
             .putBoolean("mood_enabled", s.moodMix.enabled)
             .putFloat("mood_discovery", s.moodMix.discoveryWeight)
             .putString("mood_energy_flow", s.moodMix.energyFlow.name)
+            .putBoolean("party_mode_enabled", s.partyModeEnabled)
+            .putInt("party_crossfade_sec", s.partyCrossfadeSeconds.coerceIn(2, 15))
+            .putBoolean("party_bpm_match_enabled", s.partyBpmMatchEnabled)
             .putInt("play_threshold_pct", s.playThresholdPercent)
             .putInt("play_threshold_sec", s.playThresholdMinSeconds)
             .putStringSet("music_roots", s.musicRootPaths)

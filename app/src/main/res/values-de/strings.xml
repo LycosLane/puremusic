@@ -73,4 +73,10 @@
     <string name="queue_mark_same_composer">Gleicher Komponist (%s)</string>
     <string name="queue_mark_same_album">Gleiches Album (%s)</string>
     <string name="queue_delete_all_artist">Alle von %s entfernen</string>
+
+    <string name="party_mode_title">Party-Modus (DJ-Übergang)</string>
+    <string name="party_mode_desc">Blendet den aktuellen Titel weich aus, während der nächste schon startet</string>
+    <string name="party_mode_crossfade_label">Übergangsdauer: %ds</string>
+    <string name="party_mode_bpm_title">Sanfte BPM-Angleichung</string>
+    <string name="party_mode_bpm_desc">Passt das Tempo des nächsten Titels bei vorhandenen BPM-Tags (bis 12 %) an</string>
 </resources>

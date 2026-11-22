@@ -3,15 +3,19 @@ package com.lycoslane.puremusic.core.audio
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -30,6 +34,16 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.lycoslane.puremusic.MainActivity
 import com.lycoslane.puremusic.PureMusicApplication
 import com.lycoslane.puremusic.core.preferences.AppPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -40,6 +54,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_UPDATE_EQ = "com.lycoslane.puremusic.ACTION_UPDATE_EQ"
         const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
         const val ACTION_UPDATE_SILENCE_SKIP = "com.lycoslane.puremusic.ACTION_UPDATE_SILENCE_SKIP"
+        const val ACTION_CROSSFADE_NEXT = "com.lycoslane.puremusic.ACTION_CROSSFADE_NEXT"
 
         const val EXTRA_EQ_ENABLED = "eq_enabled"
         const val EXTRA_EQ_BANDS = "eq_bands"
@@ -49,19 +64,45 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_POSITION_MS = "position_ms"
         const val EXTRA_SKIP_SILENCE = "skip_intro_outro_silence"
 
+        const val EXTRA_MEDIA_URI = "media_uri"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_ARTIST = "artist"
+        const val EXTRA_ALBUM = "album"
+        const val EXTRA_COVER_PATH = "cover_path"
+        const val EXTRA_TRIM_START_MS = "trim_start_ms"
+        const val EXTRA_TRIM_END_MS = "trim_end_ms"
+        const val EXTRA_CROSSFADE_MS = "crossfade_ms"
+        const val EXTRA_INITIAL_SPEED = "initial_speed"
+        const val EXTRA_TARGET_SPEED = "target_speed"
+        const val EXTRA_PITCH_FACTOR = "pitch_factor"
+
         val CMD_UPDATE_EQ = SessionCommand(ACTION_UPDATE_EQ, Bundle.EMPTY)
         val CMD_UPDATE_FADE = SessionCommand(ACTION_UPDATE_FADE, Bundle.EMPTY)
         val CMD_UPDATE_SILENCE_SKIP = SessionCommand(ACTION_UPDATE_SILENCE_SKIP, Bundle.EMPTY)
+        val CMD_CROSSFADE_NEXT = SessionCommand(ACTION_CROSSFADE_NEXT, Bundle.EMPTY)
     }
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
-    private var exoPlayer: ExoPlayer? = null
-    private val fadeAudioProcessor = FadeAudioProcessor()
-    private val eqManager = EqualizerManager()
 
+    private lateinit var activeDeck: ExoPlayer
+    private var standbyDeck: ExoPlayer? = null
+    private var outgoingDeck: ExoPlayer? = null
+    private val deckProcessors = mutableMapOf<ExoPlayer, FadeAudioProcessor>()
+
+    private val eqManager = EqualizerManager()
     private var eqEnabled = false
     private var eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
+    private var skipIntroOutroSilence = false
     private var transientErrorRetryCount = 0
+    private var crossfadeJob: Job? = null
+
+    private val musicAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -69,126 +110,9 @@ class PlaybackService : MediaSessionService() {
         val prefs = AppPreferences(this).settings.value
         eqEnabled = prefs.eqEnabled
         eqBandsMb = prefs.eqBandsMb
-        fadeAudioProcessor.skipIntroOutroSilence = prefs.skipIntroOutroSilence
+        skipIntroOutroSilence = prefs.skipIntroOutroSilence
 
-        val renderersFactory = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                // Keep software SonicAudioProcessor (enableAudioTrackPlaybackParams = false) for smooth
-                // speed/pitch changes, while preserving float output when FadeAudioProcessor is bypassed.
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(false)
-                    .setAudioProcessors(arrayOf(fadeAudioProcessor))
-                    .build()
-            }
-        }
-
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                15_000,
-                30_000,
-                500,
-                1_000
-            )
-            .build()
-
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
-        val player = ExoPlayer.Builder(this, renderersFactory)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
-
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (eqEnabled && audioSessionId > 0) {
-                    eqManager.attachToSession(audioSessionId, true, eqBandsMb)
-                } else {
-                    eqManager.release()
-                }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!eqEnabled) {
-                    eqManager.release()
-                } else if (isPlaying) {
-                    eqManager.attachToSession(player.audioSessionId, true, eqBandsMb)
-                }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    transientErrorRetryCount = 0
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                Log.w(TAG, "Playback error: ${error.errorCodeName}", error)
-                if (transientErrorRetryCount < 1 && player.currentMediaItem != null) {
-                    transientErrorRetryCount++
-                    player.prepare()
-                    player.play()
-                }
-            }
-        })
-        exoPlayer = player
-
-        val forwardingPlayer = object : ForwardingPlayer(player) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
-                    .add(Player.COMMAND_SEEK_TO_NEXT)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .build()
-            }
-
-            override fun isCommandAvailable(command: Int): Boolean {
-                return when (command) {
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
-                    else -> super.isCommandAvailable(command)
-                }
-            }
-
-            override fun setMediaItem(mediaItem: MediaItem) {
-                fadeAudioProcessor.resetForNewMediaItem(0L)
-                super.setMediaItem(mediaItem)
-            }
-
-            override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
-                val pos = if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) startPositionMs else 0L
-                fadeAudioProcessor.resetForNewMediaItem(pos)
-                super.setMediaItem(mediaItem, startPositionMs)
-            }
-
-            override fun seekToNext() {
-                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
-            }
-
-            override fun seekToNextMediaItem() {
-                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
-            }
-
-            override fun seekToPrevious() {
-                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
-            }
-
-            override fun seekToPreviousMediaItem() {
-                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
-            }
-        }
+        activeDeck = createDeck(handleAudioFocus = true)
 
         val sessionActivityIntent = PendingIntent.getActivity(
             this,
@@ -199,7 +123,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        mediaSession = MediaSession.Builder(this, wrapDeck(activeDeck))
             .setSessionActivity(sessionActivityIntent)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
@@ -215,13 +139,12 @@ class PlaybackService : MediaSessionService() {
                             .add(CMD_UPDATE_EQ)
                             .add(CMD_UPDATE_FADE)
                             .add(CMD_UPDATE_SILENCE_SKIP)
+                            .add(CMD_CROSSFADE_NEXT)
                             .build()
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                             .setAvailableSessionCommands(sessionCommands)
                             .build()
                     } else {
-                        // External controllers (Notification, Android Auto, Bluetooth/AVRCP) get transport
-                        // controls only; item replacement and custom DSP commands remain app-internal.
                         val builder = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                             .remove(Player.COMMAND_SET_MEDIA_ITEM)
                             .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
@@ -252,7 +175,7 @@ class PlaybackService : MediaSessionService() {
                             if (!eqEnabled) {
                                 eqManager.release()
                             } else {
-                                val sessionId = exoPlayer?.audioSessionId ?: 0
+                                val sessionId = activeDeck.audioSessionId
                                 if (sessionId > 0) {
                                     eqManager.attachToSession(sessionId, true, eqBandsMb)
                                 } else {
@@ -262,7 +185,7 @@ class PlaybackService : MediaSessionService() {
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         ACTION_UPDATE_FADE -> {
-                            fadeAudioProcessor.updateTrackConfig(
+                            deckProcessors[activeDeck]?.updateTrackConfig(
                                 fadeInMs = args.getLong(EXTRA_FADE_IN_MS, 0L),
                                 fadeOutMs = args.getLong(EXTRA_FADE_OUT_MS, 0L),
                                 trackDurationMs = args.getLong(EXTRA_TRACK_DURATION_MS, 0L),
@@ -271,7 +194,12 @@ class PlaybackService : MediaSessionService() {
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         ACTION_UPDATE_SILENCE_SKIP -> {
-                            fadeAudioProcessor.skipIntroOutroSilence = args.getBoolean(EXTRA_SKIP_SILENCE, false)
+                            skipIntroOutroSilence = args.getBoolean(EXTRA_SKIP_SILENCE, false)
+                            deckProcessors.values.forEach { it.skipIntroOutroSilence = skipIntroOutroSilence }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_CROSSFADE_NEXT -> {
+                            startCrossfadeToNext(args)
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -279,6 +207,262 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+    }
+
+    private fun createDeck(handleAudioFocus: Boolean): ExoPlayer {
+        val processor = FadeAudioProcessor().apply {
+            skipIntroOutroSilence = this@PlaybackService.skipIntroOutroSilence
+        }
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(false)
+                    .setAudioProcessors(arrayOf(processor))
+                    .build()
+            }
+        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 30_000, 500, 1_000)
+            .build()
+
+        val deck = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(musicAudioAttributes, handleAudioFocus)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        deckProcessors[deck] = processor
+
+        deck.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (deck !== activeDeck) return
+                if (eqEnabled && audioSessionId > 0) {
+                    eqManager.attachToSession(audioSessionId, true, eqBandsMb)
+                } else {
+                    eqManager.release()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (deck !== activeDeck) return
+                if (!eqEnabled) {
+                    eqManager.release()
+                } else if (isPlaying) {
+                    eqManager.attachToSession(deck.audioSessionId, true, eqBandsMb)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (deck !== activeDeck) return
+                if (playbackState == Player.STATE_READY) {
+                    transientErrorRetryCount = 0
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (deck !== activeDeck) return
+                Log.w(TAG, "Playback error: ${error.errorCodeName}", error)
+                if (transientErrorRetryCount < 1 && deck.currentMediaItem != null) {
+                    transientErrorRetryCount++
+                    deck.prepare()
+                    deck.play()
+                }
+            }
+        })
+        return deck
+    }
+
+    private fun wrapDeck(player: ExoPlayer): ForwardingPlayer {
+        return object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun setMediaItem(mediaItem: MediaItem) {
+                cancelActiveCrossfade()
+                deckProcessors[player]?.resetForNewMediaItem(0L)
+                super.setMediaItem(mediaItem)
+            }
+
+            override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+                cancelActiveCrossfade()
+                val pos = if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) startPositionMs else 0L
+                deckProcessors[player]?.resetForNewMediaItem(pos)
+                super.setMediaItem(mediaItem, startPositionMs)
+            }
+
+            override fun pause() {
+                cancelActiveCrossfade()
+                super.pause()
+            }
+
+            override fun stop() {
+                cancelActiveCrossfade()
+                super.stop()
+            }
+
+            override fun seekToNext() {
+                cancelActiveCrossfade()
+                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
+            }
+
+            override fun seekToNextMediaItem() {
+                cancelActiveCrossfade()
+                (applicationContext as? PureMusicApplication)?.playerController?.nextTrack(userSkipped = true)
+            }
+
+            override fun seekToPrevious() {
+                cancelActiveCrossfade()
+                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                cancelActiveCrossfade()
+                (applicationContext as? PureMusicApplication)?.playerController?.previousTrack()
+            }
+        }
+    }
+
+    private fun cancelActiveCrossfade() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        val out = outgoingDeck
+        if (out != null) {
+            out.stop()
+            out.clearMediaItems()
+            out.volume = 1f
+            out.setAudioAttributes(musicAudioAttributes, false)
+            standbyDeck = out
+            outgoingDeck = null
+        }
+        activeDeck.volume = 1f
+        activeDeck.setAudioAttributes(musicAudioAttributes, true)
+    }
+
+    private fun startCrossfadeToNext(args: Bundle) {
+        val uriString = args.getString(EXTRA_MEDIA_URI) ?: return
+        val title = args.getString(EXTRA_TITLE).orEmpty()
+        val artist = args.getString(EXTRA_ARTIST).orEmpty()
+        val album = args.getString(EXTRA_ALBUM).orEmpty()
+        val coverPath = args.getString(EXTRA_COVER_PATH)
+        val trimStartMs = args.getLong(EXTRA_TRIM_START_MS, 0L)
+        val trimEndMs = args.getLong(EXTRA_TRIM_END_MS, 0L)
+        val durationMs = args.getLong(EXTRA_TRACK_DURATION_MS, 0L)
+        val fadeInMs = args.getLong(EXTRA_FADE_IN_MS, 0L)
+        val fadeOutMs = args.getLong(EXTRA_FADE_OUT_MS, 0L)
+        val crossfadeMs = args.getLong(EXTRA_CROSSFADE_MS, 10_000L).coerceIn(2_000L, 15_000L)
+        val initialSpeed = args.getFloat(EXTRA_INITIAL_SPEED, 1.0f).coerceIn(0.5f, 3.0f)
+        val targetSpeed = args.getFloat(EXTRA_TARGET_SPEED, 1.0f).coerceIn(0.5f, 3.0f)
+        val pitchFactor = args.getFloat(EXTRA_PITCH_FACTOR, 1.0f).coerceIn(0.25f, 4.0f)
+
+        cancelActiveCrossfade()
+
+        val incoming = standbyDeck ?: createDeck(handleAudioFocus = false)
+        standbyDeck = null
+        val outgoing = activeDeck
+        outgoingDeck = outgoing
+        activeDeck = incoming
+
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+        if (!coverPath.isNullOrBlank()) {
+            val file = File(coverPath)
+            if (file.exists()) {
+                metadataBuilder.setArtworkUri(Uri.fromFile(file))
+            }
+        }
+
+        val itemBuilder = MediaItem.Builder()
+            .setUri(Uri.parse(uriString))
+            .setMediaMetadata(metadataBuilder.build())
+        if (trimStartMs > 0L || trimEndMs > 0L) {
+            val endMs = if (trimEndMs > 0L && durationMs > trimEndMs) durationMs - trimEndMs else C.TIME_END_OF_SOURCE
+            itemBuilder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(trimStartMs)
+                    .setEndPositionMs(endMs)
+                    .build()
+            )
+        }
+
+        deckProcessors[incoming]?.updateTrackConfig(
+            fadeInMs = fadeInMs,
+            fadeOutMs = fadeOutMs,
+            trackDurationMs = durationMs,
+            positionMs = 0L
+        )
+
+        incoming.setAudioAttributes(musicAudioAttributes, false)
+        incoming.volume = 0f
+        incoming.playbackParameters = PlaybackParameters(initialSpeed, pitchFactor)
+        incoming.setMediaItem(itemBuilder.build())
+        incoming.prepare()
+        incoming.play()
+
+        mediaSession?.player = wrapDeck(incoming)
+
+        crossfadeJob = serviceScope.launch {
+            val startTimeMs = SystemClock.elapsedRealtime()
+            while (isActive) {
+                val elapsed = SystemClock.elapsedRealtime() - startTimeMs
+                val progress = (elapsed.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
+                val (outGain, inGain) = PartyMixCalculator.equalPowerGains(progress)
+                outgoing.volume = outGain
+                incoming.volume = inGain
+                if (progress >= 1f) break
+                delay(50L)
+            }
+
+            outgoing.stop()
+            outgoing.clearMediaItems()
+            outgoing.volume = 1f
+            outgoing.setAudioAttributes(musicAudioAttributes, false)
+            standbyDeck = outgoing
+            outgoingDeck = null
+
+            incoming.volume = 1f
+            incoming.setAudioAttributes(musicAudioAttributes, true)
+            if (eqEnabled && incoming.audioSessionId > 0) {
+                eqManager.attachToSession(incoming.audioSessionId, true, eqBandsMb)
+            }
+
+            if (abs(initialSpeed - targetSpeed) > 0.005f) {
+                val steps = 25
+                for (step in 1..steps) {
+                    if (!isActive || incoming !== activeDeck || !incoming.isPlaying) break
+                    val t = step.toFloat() / steps.toFloat()
+                    val interpolated = initialSpeed + (targetSpeed - initialSpeed) * t
+                    incoming.playbackParameters = PlaybackParameters(interpolated, pitchFactor)
+                    delay(200L)
+                }
+                if (incoming === activeDeck) {
+                    incoming.playbackParameters = PlaybackParameters(targetSpeed, pitchFactor)
+                }
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -291,13 +475,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        crossfadeJob?.cancel()
+        serviceScope.cancel()
         eqManager.release()
-        mediaSession?.run {
-            player.release()
-            release()
-        }
-        exoPlayer = null
+        outgoingDeck?.release()
+        outgoingDeck = null
+        standbyDeck?.release()
+        standbyDeck = null
+        mediaSession?.release()
         mediaSession = null
+        activeDeck.release()
+        deckProcessors.clear()
         super.onDestroy()
     }
 }
