@@ -224,12 +224,13 @@ fun FindScreen(
     val letterBuckets = remember(matchingEntries, activePrefix) {
         val exact = mutableListOf<FindEntry>()
         val groups = sortedMapOf<Char, MutableList<FindEntry>>(Comparator { a, b ->
-            when {
-                a == '#' && b == '#' -> 0
-                a == '#' -> 1
-                b == '#' -> -1
-                else -> a.compareTo(b)
+            fun rank(c: Char) = when (c) {
+                in 'A'..'Z' -> 0
+                in '0'..'9' -> 1
+                else -> 2
             }
+            val rDiff = rank(a) - rank(b)
+            if (rDiff != 0) rDiff else a.compareTo(b)
         })
         matchingEntries.forEach { entry ->
             val matchingTokens = entry.tokens.filter { it.startsWith(activePrefix) }
@@ -246,7 +247,7 @@ fun FindScreen(
                         }
                     } else {
                         val ch = token[activePrefix.length].uppercaseChar()
-                        val bucket = if (ch in 'A'..'Z') ch else '#'
+                        val bucket = if (ch in 'A'..'Z' || ch in '0'..'9') ch else '#'
                         if (addedBuckets.add(bucket)) {
                             groups.getOrPut(bucket) { mutableListOf() }.add(entry)
                         }
@@ -363,6 +364,12 @@ fun FindScreen(
         HorizontalDivider()
 
         val (exactMatches, buckets) = letterBuckets
+        val maxExamples = when {
+            buckets.size <= 1 || matchingEntries.size <= 12 -> Int.MAX_VALUE
+            buckets.size == 2 -> 10
+            buckets.size <= 4 -> 6
+            else -> 3
+        }
 
         if (matchingEntries.isEmpty()) {
             Box(
@@ -400,6 +407,7 @@ fun FindScreen(
                 }
 
                 items(buckets, key = { "${category.name}_${it.first}" }) { (letter, itemsInBucket) ->
+                    val canDrillDown = letter in 'A'..'Z' || letter in '0'..'9'
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -412,7 +420,7 @@ fun FindScreen(
                                 .size(42.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.secondaryContainer)
-                                .clickable(enabled = letter != '#') {
+                                .clickable(enabled = canDrillDown) {
                                     prefix = activePrefix + letter.lowercaseChar()
                                     searchQuery = ""
                                 },
@@ -431,7 +439,6 @@ fun FindScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val maxExamples = 3
                             itemsInBucket.take(maxExamples).forEach { entry ->
                                 FindNameChip(
                                     name = entry.title,
@@ -439,7 +446,7 @@ fun FindScreen(
                                     onClick = { onEntryClick(entry) }
                                 )
                             }
-                            if (itemsInBucket.size > maxExamples && letter != '#') {
+                            if (itemsInBucket.size > maxExamples && canDrillDown) {
                                 Text(
                                     text = "+${itemsInBucket.size - maxExamples} more ›",
                                     style = MaterialTheme.typography.labelMedium,

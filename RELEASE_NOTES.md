@@ -1,6 +1,6 @@
-# PureMusic v0.2.7
+# PureMusic v0.2.8
 
-## What's New
+## What's Improved
 
-- **Unified "Find" Tab**: Replaced the Artists tab with a unified **Find** tab featuring top category pills (**Artist**, **Album**, **Song**, **Genre**) while keeping your search query and word-prefix drill-down active as you switch categories.
-- **Word-Prefix Drill-Down & Instant Chips**: Tap normalized letter buckets on the left or full-name chips on the right to open any artist, album, or genre, or play any song immediately.
+- **Numbers (`0–9`) in Find**: Digits `0–9` now appear as their own clickable buckets (instead of being grouped under `#`) so numbered albums/tracks (like volumes or years) can be drilled down directly.
+- **Adaptive Expansion in Find**: As your filter narrows down, more chips open up automatically — showing all matching entries whenever only 1 bucket (or ≤ 12 total matches) remain, up to 10 when 2 buckets remain, and up to 6 when ≤ 4 buckets remain.
