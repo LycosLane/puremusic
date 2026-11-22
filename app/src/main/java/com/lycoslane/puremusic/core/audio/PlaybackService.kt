@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -19,6 +22,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
@@ -31,6 +35,8 @@ import com.lycoslane.puremusic.core.preferences.AppPreferences
 class PlaybackService : MediaSessionService() {
 
     companion object {
+        private const val TAG = "PlaybackService"
+
         const val ACTION_UPDATE_EQ = "com.lycoslane.puremusic.ACTION_UPDATE_EQ"
         const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
         const val ACTION_UPDATE_SILENCE_SKIP = "com.lycoslane.puremusic.ACTION_UPDATE_SILENCE_SKIP"
@@ -55,6 +61,7 @@ class PlaybackService : MediaSessionService() {
 
     private var eqEnabled = false
     private var eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
+    private var transientErrorRetryCount = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -70,10 +77,10 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
-                // Force 16-bit PCM and software SonicAudioProcessor (enableAudioTrackPlaybackParams = false)
-                // so speed and pitch shifts remain completely smooth without hardware AudioTrack reconfig stutter.
+                // Keep software SonicAudioProcessor (enableAudioTrackPlaybackParams = false) for smooth
+                // speed/pitch changes, while preserving float output when FadeAudioProcessor is bypassed.
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false)
+                    .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(false)
                     .setAudioProcessors(arrayOf(fadeAudioProcessor))
                     .build()
@@ -102,9 +109,34 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (eqEnabled && audioSessionId > 0) {
+                    eqManager.attachToSession(audioSessionId, true, eqBandsMb)
+                } else {
+                    eqManager.release()
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) {
-                    eqManager.attachToSession(player.audioSessionId, eqEnabled, eqBandsMb)
+                if (!eqEnabled) {
+                    eqManager.release()
+                } else if (isPlaying) {
+                    eqManager.attachToSession(player.audioSessionId, true, eqBandsMb)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    transientErrorRetryCount = 0
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "Playback error: ${error.errorCodeName}", error)
+                if (transientErrorRetryCount < 1 && player.currentMediaItem != null) {
+                    transientErrorRetryCount++
+                    player.prepare()
+                    player.play()
                 }
             }
         })
@@ -128,6 +160,17 @@ class PlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
                     else -> super.isCommandAvailable(command)
                 }
+            }
+
+            override fun setMediaItem(mediaItem: MediaItem) {
+                fadeAudioProcessor.resetForNewMediaItem(0L)
+                super.setMediaItem(mediaItem)
+            }
+
+            override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+                val pos = if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) startPositionMs else 0L
+                fadeAudioProcessor.resetForNewMediaItem(pos)
+                super.setMediaItem(mediaItem, startPositionMs)
             }
 
             override fun seekToNext() {
@@ -164,6 +207,9 @@ class PlaybackService : MediaSessionService() {
                     controller: MediaSession.ControllerInfo
                 ): MediaSession.ConnectionResult {
                     val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                    val isTrustedSystem = session.isMediaNotificationController(controller) ||
+                        session.isAutoCompanionController(controller)
+
                     return if (isOwnApp) {
                         val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                             .add(CMD_UPDATE_EQ)
@@ -174,14 +220,17 @@ class PlaybackService : MediaSessionService() {
                             .setAvailableSessionCommands(sessionCommands)
                             .build()
                     } else {
-                        // External controllers (System UI, Bluetooth, Lockscreen) only get safe transport controls
-                        val transportCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        // External controllers (Notification, Android Auto, Bluetooth/AVRCP) get transport
+                        // controls only; item replacement and custom DSP commands remain app-internal.
+                        val builder = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                             .remove(Player.COMMAND_SET_MEDIA_ITEM)
                             .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-                            .build()
+                        if (!isTrustedSystem) {
+                            builder.remove(Player.COMMAND_SET_SPEED_AND_PITCH)
+                        }
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                            .setAvailablePlayerCommands(transportCommands)
-                            .setAvailableSessionCommands(androidx.media3.session.SessionCommands.EMPTY)
+                            .setAvailablePlayerCommands(builder.build())
+                            .setAvailableSessionCommands(SessionCommands.EMPTY)
                             .build()
                     }
                 }
@@ -200,11 +249,15 @@ class PlaybackService : MediaSessionService() {
                         ACTION_UPDATE_EQ -> {
                             eqEnabled = args.getBoolean(EXTRA_EQ_ENABLED, false)
                             eqBandsMb = args.getIntArray(EXTRA_EQ_BANDS)?.toList() ?: listOf(0, 0, 0, 0, 0)
-                            val sessionId = exoPlayer?.audioSessionId ?: 0
-                            if (sessionId > 0) {
-                                eqManager.attachToSession(sessionId, eqEnabled, eqBandsMb)
+                            if (!eqEnabled) {
+                                eqManager.release()
                             } else {
-                                eqManager.applySettings(eqEnabled, eqBandsMb)
+                                val sessionId = exoPlayer?.audioSessionId ?: 0
+                                if (sessionId > 0) {
+                                    eqManager.attachToSession(sessionId, true, eqBandsMb)
+                                } else {
+                                    eqManager.applySettings(true, eqBandsMb)
+                                }
                             }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }

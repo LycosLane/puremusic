@@ -17,7 +17,10 @@ class EqualizerManager {
     private var boundSessionId: Int = 0
 
     fun attachToSession(audioSessionId: Int, enabled: Boolean, bandLevelsMb: List<Int>) {
-        if (audioSessionId <= 0) return
+        if (!enabled || audioSessionId <= 0) {
+            release()
+            return
+        }
         if (boundSessionId != audioSessionId) {
             release()
             runCatching {
@@ -28,9 +31,13 @@ class EqualizerManager {
     }
 
     fun applySettings(enabled: Boolean, bandLevelsMb: List<Int>) {
+        if (!enabled) {
+            release()
+            return
+        }
         val eq = equalizer ?: return
         runCatching {
-            eq.enabled = enabled
+            eq.enabled = true
             val numBands = eq.numberOfBands.toInt()
             val range = eq.bandLevelRange
             val minMb = range[0].toInt()

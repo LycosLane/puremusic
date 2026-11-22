@@ -31,6 +31,15 @@ class FadeAudioProcessor : BaseAudioProcessor() {
     @Volatile private var processedSamplesSinceBase: Long = 0L
     @Volatile private var introSoundDetected: Boolean = false
 
+    fun isEffectNeeded(): Boolean = fadeInMs > 0L || fadeOutMs > 0L || skipIntroOutroSilence
+
+    fun resetForNewMediaItem(startPositionMs: Long = 0L) {
+        val safePos = startPositionMs.coerceAtLeast(0L)
+        this.basePositionMs = safePos
+        this.processedSamplesSinceBase = 0L
+        this.introSoundDetected = safePos >= INTRO_WINDOW_MS
+    }
+
     fun updateTrackConfig(
         fadeInMs: Long,
         fadeOutMs: Long,
@@ -46,7 +55,7 @@ class FadeAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || !isEffectNeeded()) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         return inputAudioFormat
@@ -117,7 +126,7 @@ class FadeAudioProcessor : BaseAudioProcessor() {
             if (fiMs > 0L && posMs < fiMs) {
                 gain = min(gain, (posMs.toFloat() / fiMs.toFloat()).coerceIn(0f, 1f))
             }
-            if (foMs > 0L && totalMs > foMs && posMs > (totalMs - foMs)) {
+            if (foMs > 0L && totalMs > foMs && posMs in (totalMs - foMs)..(totalMs + 2_000L)) {
                 val rem = (totalMs - posMs).coerceAtLeast(0L)
                 gain = min(gain, (rem.toFloat() / foMs.toFloat()).coerceIn(0f, 1f))
             }
