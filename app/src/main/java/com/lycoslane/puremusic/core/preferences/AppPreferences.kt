@@ -36,6 +36,8 @@ data class AppSettings(
     val eqPreset: String = "flat",
     val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0),
     val eqPresets: List<EqPresetItem> = EqPresets.defaultPresets,
+    val replayGainEnabled: Boolean = false,
+    val hearingGuardMaxPercent: Int = 100,
     // Mood Mix
     val moodMix: MoodMixConfig = MoodMixConfig(),
     // Party Mode (DJ Crossfade + Optional Soft BPM Match)
@@ -98,6 +100,8 @@ class AppPreferences(context: Context) {
             eqPreset = prefs.getString("eq_preset", "flat") ?: "flat",
             eqBandsMb = bands,
             eqPresets = decodeEqPresets(prefs.getString("eq_presets_json", null)),
+            replayGainEnabled = prefs.getBoolean("replay_gain_enabled", false),
+            hearingGuardMaxPercent = prefs.getInt("hearing_guard_max_pct", 100).coerceIn(50, 100),
             moodMix = MoodMixConfig(
                 enabled = prefs.getBoolean("mood_enabled", false),
                 discoveryWeight = prefs.getFloat("mood_discovery", 0.5f).coerceIn(0f, 1f),
@@ -139,6 +143,8 @@ class AppPreferences(context: Context) {
             .putString("eq_preset", s.eqPreset)
             .putString("eq_bands_mb", s.eqBandsMb.joinToString(","))
             .putString("eq_presets_json", encodeEqPresets(s.eqPresets))
+            .putBoolean("replay_gain_enabled", s.replayGainEnabled)
+            .putInt("hearing_guard_max_pct", s.hearingGuardMaxPercent.coerceIn(50, 100))
             .putBoolean("mood_enabled", s.moodMix.enabled)
             .putFloat("mood_discovery", s.moodMix.discoveryWeight)
             .putString("mood_energy_flow", s.moodMix.energyFlow.name)

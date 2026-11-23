@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -260,6 +261,47 @@ fun SettingsScreen(
                 bpmMatchEnabled = settings.partyBpmMatchEnabled,
                 onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
             )
+
+            HorizontalDivider()
+
+            // Audio Safety & Loudness (ReplayGain + Hearing Guard)
+            Text("Audio Safety & Loudness", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("ReplayGain Normalization", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Balances loudness across tracks using REPLAYGAIN_TRACK_GAIN tags",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.replayGainEnabled,
+                    onCheckedChange = {
+                        viewModel.playerController.updateAudioGuard(it, settings.hearingGuardMaxPercent)
+                    }
+                )
+            }
+            Column {
+                val capLabel = if (settings.hearingGuardMaxPercent >= 100) {
+                    "Hearing Guard (Max Volume Cap): Off (100%)"
+                } else {
+                    "Hearing Guard (Max Volume Cap): ${settings.hearingGuardMaxPercent}%"
+                }
+                Text(capLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Slider(
+                    value = settings.hearingGuardMaxPercent.toFloat(),
+                    onValueChange = {
+                        viewModel.playerController.updateAudioGuard(settings.replayGainEnabled, it.toInt())
+                    },
+                    valueRange = 50f..100f,
+                    steps = 9
+                )
+            }
 
             HorizontalDivider()
 

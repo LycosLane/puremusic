@@ -65,7 +65,8 @@ data class PlayerState(
     val crossfadeProgress: Float = 0f,
     val eqEnabled: Boolean = false,
     val eqPreset: String = "flat",
-    val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
+    val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val sleepTimerRemainingSec: Int = 0
 ) {
     val queue: List<TrackEntity> get() = queueItems.map { it.track }
     val repeatNextX: Int get() = queueRepeatMode.windowSize
@@ -92,6 +93,7 @@ class PlayerController(
     private var crossfadeUiJob: Job? = null
     private var moodMixPreviewJob: Job? = null
     private var moodMixPrefsJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var loggedCurrentTrackPlay = false
     private var crossfadeTriggeredForUid: Long? = null
     private var crossfadeCooldownUntilMs: Long = 0L
@@ -201,6 +203,7 @@ class PlayerController(
             val s = _state.value
             sendEqCommand(s.eqEnabled, s.eqBandsMb)
             sendSilenceSkipCommand(s.skipIntroOutroSilence)
+            sendAudioGuardCommand(s.currentTrack)
             applyPlaybackParameters()
             if (controller.isPlaying) {
                 startProgressPolling()
@@ -422,6 +425,7 @@ class PlayerController(
         }
 
         sendFadeCommand(track, safeSeekMs)
+        sendAudioGuardCommand(track)
         if (safeSeekMs > 0L) {
             controller.setMediaItem(builder.build(), safeSeekMs)
         } else {
@@ -571,6 +575,7 @@ class PlayerController(
             putFloat(PlaybackService.EXTRA_PITCH_FACTOR, pitchFactor)
         }
         controller.sendCustomCommand(PlaybackService.CMD_CROSSFADE_NEXT, args)
+        sendAudioGuardCommand(track)
 
         crossfadeUiJob?.cancel()
         if (outgoingTrack != null) {
@@ -993,6 +998,55 @@ class PlayerController(
         controller.sendCustomCommand(PlaybackService.CMD_UPDATE_SILENCE_SKIP, args)
     }
 
+    fun updateAudioGuard(replayGainEnabled: Boolean, hearingGuardMaxPercent: Int) {
+        val clampedCap = hearingGuardMaxPercent.coerceIn(50, 100)
+        preferences.update {
+            it.copy(replayGainEnabled = replayGainEnabled, hearingGuardMaxPercent = clampedCap)
+        }
+        sendAudioGuardCommand(_state.value.currentTrack, replayGainEnabled, clampedCap)
+    }
+
+    private fun sendAudioGuardCommand(
+        track: TrackEntity?,
+        replayGainEnabled: Boolean = preferences.settings.value.replayGainEnabled,
+        hearingGuardMaxPercent: Int = preferences.settings.value.hearingGuardMaxPercent
+    ) {
+        val controller = mediaController ?: return
+        val rgLinear = if (replayGainEnabled && track != null && track.replayGainDb != 0f) {
+            10.0.pow(track.replayGainDb / 20.0).toFloat().coerceIn(0.25f, 2.0f)
+        } else {
+            1.0f
+        }
+        val guardLinear = hearingGuardMaxPercent.coerceIn(50, 100) / 100f
+        val total = (rgLinear * guardLinear).coerceIn(0.15f, 2.0f)
+        val args = Bundle().apply {
+            putFloat(PlaybackService.EXTRA_GAIN_MULTIPLIER, total)
+        }
+        controller.sendCustomCommand(PlaybackService.CMD_UPDATE_AUDIO_GUARD, args)
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimerRemainingSec = 0) }
+            return
+        }
+        val totalSec = minutes * 60
+        _state.update { it.copy(sleepTimerRemainingSec = totalSec) }
+        sleepTimerJob = scope.launch {
+            var rem = totalSec
+            while (rem > 0 && isActive) {
+                delay(1000L)
+                rem--
+                _state.update { it.copy(sleepTimerRemainingSec = rem) }
+            }
+            if (isActive) {
+                mediaController?.pause()
+                _state.update { it.copy(sleepTimerRemainingSec = 0) }
+            }
+        }
+    }
+
     fun updateTrackTrimFade(trimStartMs: Long, trimEndMs: Long, fadeInMs: Long, fadeOutMs: Long) {
         val cur = _state.value.currentTrack ?: return
         val updated = cur.copy(
@@ -1025,6 +1079,7 @@ class PlayerController(
     fun release() {
         progressJob?.cancel()
         crossfadeUiJob?.cancel()
+        sleepTimerJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaController = null

@@ -56,4 +56,24 @@ class FadeAudioProcessorTest {
         processor.resetForNewMediaItem(0L)
         assertTrue(processor.isEffectNeeded())
     }
+
+    @Test
+    fun gainMultiplierAppliesReplayGainAndHearingGuardWithoutClipping() {
+        val processor = FadeAudioProcessor().apply {
+            gainMultiplier = 0.5f
+        }
+        assertTrue(processor.isEffectNeeded())
+        val pcm16 = AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT)
+        assertEquals(pcm16, processor.configure(pcm16))
+        processor.flush()
+
+        val input = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN)
+        input.putShort(20000).putShort((-20000).toShort()).putShort(10000).putShort((-10000).toShort())
+        input.flip()
+
+        processor.queueInput(input)
+        val out = processor.output
+        assertEquals(10000.toShort(), out.short)
+        assertEquals((-10000).toShort(), out.short)
+    }
 }

@@ -1,6 +1,7 @@
 package com.lycoslane.puremusic.ui.nowplaying
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Forward10
@@ -57,6 +59,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -84,14 +88,26 @@ import com.lycoslane.puremusic.core.audio.EqPresets
 import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.ShuffleMode
 import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.ui.components.AudioOutputPill
 import com.lycoslane.puremusic.ui.components.EqPresetsManagerDialog
 import com.lycoslane.puremusic.ui.components.LyricsSheet
+import com.lycoslane.puremusic.ui.components.rememberCoverAccentColor
 import com.lycoslane.puremusic.ui.components.rememberCoverBitmap
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
 import kotlin.math.roundToInt
 
 private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, PARTY_MODE, METADATA_DIFF, LYRICS }
+
+private val placeholderGenres = setOf(
+    "other", "unknown", "unbekannt", "miscellaneous", "genre", "none", "n/a", "(12)"
+)
+
+private fun isIncompleteMetadata(track: TrackEntity): Boolean =
+    track.genre.isBlank() ||
+        track.genre.trim().lowercase() in placeholderGenres ||
+        track.year <= 0 ||
+        track.artist.equals("Unknown Artist", ignoreCase = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,10 +119,23 @@ fun NowPlayingScreen(
     val settings by viewModel.settings.collectAsState()
     val track = state.currentTrack
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    val coverAccent by animateColorAsState(
+        targetValue = rememberCoverAccentColor(track?.coverPath, MaterialTheme.colorScheme.primary),
+        label = "coverAccent"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        coverAccent.copy(alpha = 0.16f),
+                        MaterialTheme.colorScheme.surface,
+                        MaterialTheme.colorScheme.surface
+                    )
+                )
+            )
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -208,61 +237,98 @@ fun NowPlayingScreen(
             }
         }
 
-        // Seekbar (decoupled scrub state prevents decoder stutter while dragging)
-        Column(modifier = Modifier.fillMaxWidth()) {
-            val dur = state.durationMs.coerceAtLeast(1L)
-            var isScrubbing by remember(track?.id) { mutableStateOf(false) }
-            var scrubPosMs by remember(track?.id) { mutableStateOf(0f) }
-            val displayPosMs = if (isScrubbing) scrubPosMs.toLong() else state.positionMs
-
-            Slider(
-                value = (if (isScrubbing) scrubPosMs else state.positionMs.toFloat()).coerceIn(0f, dur.toFloat()),
-                onValueChange = {
-                    isScrubbing = true
-                    scrubPosMs = it
-                },
-                onValueChangeFinished = {
-                    if (isScrubbing) {
-                        viewModel.playerController.seekTo(scrubPosMs.toLong())
-                        isScrubbing = false
-                    }
-                },
-                valueRange = 0f..dur.toFloat()
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMs(displayPosMs), style = MaterialTheme.typography.labelSmall)
-                Text(formatMs(state.durationMs), style = MaterialTheme.typography.labelSmall)
+        if (track != null && isIncompleteMetadata(track)) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                onClick = { activeSheet = ActiveSheet.METADATA_DIFF }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Text(
+                        text = "Complete Song Info",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
             }
         }
 
-        // Primary Transport Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+        // Grouped Transport Card (Seekbar + Primary Transport Controls)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(onClick = { viewModel.playerController.previousTrack() }) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous")
-            }
-            IconButton(onClick = { viewModel.playerController.seekBy(-10_000L) }) {
-                Icon(Icons.Rounded.Replay10, contentDescription = "-10s")
-            }
-            FilledIconButton(
-                onClick = { viewModel.playerController.togglePlayPause() },
-                modifier = Modifier.size(64.dp),
-                shape = CircleShape
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = "Play/Pause",
-                    modifier = Modifier.size(32.dp)
+                val dur = state.durationMs.coerceAtLeast(1L)
+                var isScrubbing by remember(track?.id) { mutableStateOf(false) }
+                var scrubPosMs by remember(track?.id) { mutableStateOf(0f) }
+                val displayPosMs = if (isScrubbing) scrubPosMs.toLong() else state.positionMs
+
+                Slider(
+                    value = (if (isScrubbing) scrubPosMs else state.positionMs.toFloat()).coerceIn(0f, dur.toFloat()),
+                    onValueChange = {
+                        isScrubbing = true
+                        scrubPosMs = it
+                    },
+                    onValueChangeFinished = {
+                        if (isScrubbing) {
+                            viewModel.playerController.seekTo(scrubPosMs.toLong())
+                            isScrubbing = false
+                        }
+                    },
+                    valueRange = 0f..dur.toFloat()
                 )
-            }
-            IconButton(onClick = { viewModel.playerController.seekBy(10_000L) }) {
-                Icon(Icons.Rounded.Forward10, contentDescription = "+10s")
-            }
-            IconButton(onClick = { viewModel.playerController.nextTrack(userSkipped = true) }) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatMs(displayPosMs), style = MaterialTheme.typography.labelSmall)
+                    Text(formatMs(state.durationMs), style = MaterialTheme.typography.labelSmall)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { viewModel.playerController.previousTrack() }) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous")
+                    }
+                    IconButton(onClick = { viewModel.playerController.seekBy(-10_000L) }) {
+                        Icon(Icons.Rounded.Replay10, contentDescription = "-10s")
+                    }
+                    FilledIconButton(
+                        onClick = { viewModel.playerController.togglePlayPause() },
+                        modifier = Modifier.size(64.dp),
+                        shape = CircleShape
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    IconButton(onClick = { viewModel.playerController.seekBy(10_000L) }) {
+                        Icon(Icons.Rounded.Forward10, contentDescription = "+10s")
+                    }
+                    IconButton(onClick = { viewModel.playerController.nextTrack(userSkipped = true) }) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                    }
+                }
             }
         }
 
@@ -345,9 +411,62 @@ fun NowPlayingScreen(
             CompactActionButton(
                 icon = Icons.Rounded.Equalizer,
                 label = "Audio/EQ",
-                active = state.eqEnabled || state.pitchSemitones != 0 || state.partyModeEnabled,
+                active = state.eqEnabled || state.pitchSemitones != 0 || state.partyModeEnabled || state.sleepTimerRemainingSec > 0,
                 onClick = { activeSheet = ActiveSheet.AUDIO_EQ }
             )
+        }
+
+        // Thumb-zone Output Switcher & Sleep Timer / Queue Pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AudioOutputPill(trackKey = track?.id)
+            if (state.sleepTimerRemainingSec > 0) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { activeSheet = ActiveSheet.AUDIO_EQ }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        val min = (state.sleepTimerRemainingSec + 59) / 60
+                        Text(
+                            text = "${min}m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = onOpenQueue
+                ) {
+                    val queueLabel = if (state.queueItems.isNotEmpty()) {
+                        "Queue ${state.currentIndex + 1}/${state.queueItems.size}"
+                    } else {
+                        "Queue"
+                    }
+                    Text(
+                        text = queueLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -943,6 +1062,32 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
             onUpdate = { en, sec, bpm -> viewModel.playerController.updatePartyMode(en, sec, bpm) }
         )
 
+        // Sleep Timer
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val sleepLabel = if (state.sleepTimerRemainingSec > 0) {
+                val mins = state.sleepTimerRemainingSec / 60
+                val secs = state.sleepTimerRemainingSec % 60
+                "Sleep Timer (%02d:%02d)".format(mins, secs)
+            } else {
+                "Sleep Timer"
+            }
+            Text(sleepLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0 to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
+                    val active = (mins == 0 && state.sleepTimerRemainingSec == 0) ||
+                        (mins > 0 && state.sleepTimerRemainingSec > 0 && ((state.sleepTimerRemainingSec + 59) / 60) in (mins - 14)..mins)
+                    FilterChip(
+                        selected = active,
+                        onClick = { viewModel.playerController.setSleepTimerMinutes(mins) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+        }
+
         // Non-Destructive Trim & Fade
         if (track != null) {
             Text("Non-Destructive Trim & Fade", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -981,6 +1126,7 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel, onClose: () -> Unit) {
     var query by remember { mutableStateOf("${track.artist} ${track.title}") }
@@ -992,6 +1138,11 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
     var useYear by remember { mutableStateOf(true) }
     var useGenre by remember { mutableStateOf(true) }
 
+    val quickGenres = listOf(
+        "Goa", "Techno", "House", "Dance", "Pop", "K-Pop",
+        "Rock", "Hip-Hop", "Film", "Acoustic", "Kinderlieder"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -999,7 +1150,34 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Online Metadata Diff & File Tag Writer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Complete Song Info", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            text = "Quick 1-Tap Genre (offline)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            quickGenres.forEach { genre ->
+                FilterChip(
+                    selected = track.genre.equals(genre, ignoreCase = true),
+                    onClick = {
+                        viewModel.saveMetadataChanges(track, track.copy(genre = genre), null)
+                        onClose()
+                    },
+                    label = { Text(genre, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+        }
+
+        Text(
+            text = "Online Lookup (iTunes / MusicBrainz)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.weight(1f), singleLine = true)
             Button(onClick = { viewModel.searchMetadataOnline(query) }) { Text("Search") }
@@ -1007,7 +1185,7 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
 
         val cand = candidates.getOrNull(selectedCandidateIdx)
         if (cand != null) {
-            Text("Comparing against: ${cand.title} — ${cand.artist}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Comparing against: ${cand.title} - ${cand.artist}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             DiffRow("Title", track.title, cand.title, useTitle) { useTitle = it }
             DiffRow("Artist", track.artist, cand.artist, useArtist) { useArtist = it }
             DiffRow("Album", track.album, cand.album, useAlbum) { useAlbum = it }
@@ -1028,7 +1206,7 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Write Selected Tags Directly to Audio File")
+                Text("Save & Write Tags to Audio File")
             }
         }
         Spacer(modifier = Modifier.height(16.dp))

@@ -91,6 +91,7 @@ object TagMetadataReader {
         }
 
         val bpm = id3Extras["TBPM"]?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+        val replayGainDb = parseReplayGainDb(id3Extras["REPLAYGAIN_TRACK_GAIN"])
         if (albumArtist.isBlank()) {
             albumArtist = id3Extras["TPE2"]?.takeIf { it.isNotBlank() } ?: artist
         }
@@ -115,6 +116,7 @@ object TagMetadataReader {
             genre = genre,
             bpm = bpm,
             durationMs = durationMs,
+            replayGainDb = replayGainDb,
             coverPath = coverPath,
             addedAtMs = nowMs
         )
@@ -209,6 +211,14 @@ object TagMetadataReader {
                 val payload = ByteArray(frameSize)
                 if (readExact(stream, payload) != frameSize) break
                 result[frameId] = decodeTextFrame(payload)
+            } else if (frameId == "TXXX") {
+                val payload = ByteArray(frameSize)
+                if (readExact(stream, payload) != frameSize) break
+                decodeTxxxFrame(payload)?.let { (desc, value) ->
+                    if (desc.equals("REPLAYGAIN_TRACK_GAIN", ignoreCase = true)) {
+                        result["REPLAYGAIN_TRACK_GAIN"] = value
+                    }
+                }
             } else {
                 skipExact(stream, frameSize.toLong())
             }
@@ -264,5 +274,32 @@ object TagMetadataReader {
         return String(payload, 1, payload.size - 1, charset)
             .substringBefore('\u0000')
             .trim('\u0000', ' ')
+    }
+
+    private fun decodeTxxxFrame(payload: ByteArray): Pair<String, String>? {
+        if (payload.size <= 2) return null
+        val enc = payload[0].toInt() and 0xFF
+        val charset: Charset = when (enc) {
+            0 -> Charsets.ISO_8859_1
+            1 -> Charsets.UTF_16
+            2 -> Charsets.UTF_16BE
+            3 -> Charsets.UTF_8
+            else -> Charsets.UTF_8
+        }
+        val text = String(payload, 1, payload.size - 1, charset)
+        val sep = text.indexOf('\u0000')
+        if (sep <= 0 || sep >= text.lastIndex) return null
+        val desc = text.substring(0, sep).trim()
+        val value = text.substring(sep + 1).substringBefore('\u0000').trim()
+        return desc to value
+    }
+
+    internal fun parseReplayGainDb(raw: String?): Float {
+        if (raw.isNullOrBlank()) return 0f
+        val cleaned = raw.lowercase()
+            .replace("db", "")
+            .trim()
+        val parsed = cleaned.toFloatOrNull() ?: return 0f
+        return parsed.coerceIn(-18f, 12f)
     }
 }

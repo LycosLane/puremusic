@@ -22,8 +22,8 @@ android {
         applicationId = "com.lycoslane.puremusic"
         minSdk = 29
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.3.6"
+        versionCode = 18
+        versionName = "0.3.7"
     }
 
     lint {
@@ -106,4 +106,6 @@ dependencies {
 
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.palette.ktx)
+    implementation(libs.jaudiotagger)
 }

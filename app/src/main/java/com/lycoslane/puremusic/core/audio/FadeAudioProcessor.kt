@@ -26,12 +26,14 @@ class FadeAudioProcessor : BaseAudioProcessor() {
     @Volatile var fadeOutMs: Long = 0L
     @Volatile var trackDurationMs: Long = 0L
     @Volatile var skipIntroOutroSilence: Boolean = false
+    @Volatile var gainMultiplier: Float = 1.0f
 
     @Volatile private var basePositionMs: Long = 0L
     @Volatile private var processedSamplesSinceBase: Long = 0L
     @Volatile private var introSoundDetected: Boolean = false
 
-    fun isEffectNeeded(): Boolean = fadeInMs > 0L || fadeOutMs > 0L || skipIntroOutroSilence
+    fun isEffectNeeded(): Boolean =
+        fadeInMs > 0L || fadeOutMs > 0L || skipIntroOutroSilence || abs(gainMultiplier - 1.0f) > 0.005f
 
     fun resetForNewMediaItem(startPositionMs: Long = 0L) {
         val safePos = startPositionMs.coerceAtLeast(0L)
@@ -88,8 +90,9 @@ class FadeAudioProcessor : BaseAudioProcessor() {
         val foMs = fadeOutMs
         val totalMs = trackDurationMs
         val trimSilence = skipIntroOutroSilence
+        val gainMult = gainMultiplier
 
-        if (fiMs <= 0L && foMs <= 0L && !trimSilence) {
+        if (fiMs <= 0L && foMs <= 0L && !trimSilence && abs(gainMult - 1.0f) <= 0.005f) {
             val outputBuffer = replaceOutputBuffer(remaining)
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
@@ -122,19 +125,20 @@ class FadeAudioProcessor : BaseAudioProcessor() {
                 }
             }
 
-            var gain = 1.0f
+            var fadeGain = 1.0f
             if (fiMs > 0L && posMs < fiMs) {
-                gain = min(gain, (posMs.toFloat() / fiMs.toFloat()).coerceIn(0f, 1f))
+                fadeGain = min(fadeGain, (posMs.toFloat() / fiMs.toFloat()).coerceIn(0f, 1f))
             }
             if (foMs > 0L && totalMs > foMs && posMs in (totalMs - foMs)..(totalMs + 2_000L)) {
                 val rem = (totalMs - posMs).coerceAtLeast(0L)
-                gain = min(gain, (rem.toFloat() / foMs.toFloat()).coerceIn(0f, 1f))
+                fadeGain = min(fadeGain, (rem.toFloat() / foMs.toFloat()).coerceIn(0f, 1f))
             }
+            val totalGain = fadeGain * gainMult
 
             for (ch in 0 until channels) {
                 val sample = tempSamples[ch]
-                val scaled = if (gain < 0.999f) {
-                    (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                val scaled = if (abs(totalGain - 1.0f) > 0.001f) {
+                    (sample * totalGain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 } else {
                     sample
                 }

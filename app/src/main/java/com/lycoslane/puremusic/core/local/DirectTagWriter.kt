@@ -3,13 +3,17 @@ package com.lycoslane.puremusic.core.local
 import android.content.Context
 import android.net.Uri
 import com.lycoslane.puremusic.core.database.TrackEntity
+import org.jaudiotagger.audio.AudioFileIO
+import org.jaudiotagger.tag.FieldKey
+import org.jaudiotagger.tag.TagOptionSingleton
+import org.jaudiotagger.tag.images.ArtworkFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * Writes updated metadata fields directly back into MP3 ID3v2.3 tags via SAF document URI
- * while preserving untouched frames (such as embedded cover art APIC, lyrics USLT, TPOS, etc.).
+ * Writes updated metadata fields directly back into MP3 (ID3v2.3) and M4A/FLAC/OGG/WAV
+ * files via SAF document URI while preserving untouched frames and artwork.
  */
 object DirectTagWriter {
 
@@ -22,6 +26,7 @@ object DirectTagWriter {
     private val overwrittenTextFrameIds = setOf(
         "TIT2", "TPE1", "TPE2", "TCOM", "TALB", "TYER", "TDRC", "TCON", "TBPM", "TRCK"
     )
+    private val jaudiotaggerExtensions = setOf("m4a", "mp4", "flac", "ogg", "wav")
 
     fun writeTagsToUri(context: Context, track: TrackEntity, coverBytes: ByteArray? = null): TagUpdateResult {
         val uriString = track.contentUri ?: track.filePath
@@ -31,9 +36,13 @@ object DirectTagWriter {
         val isMp3 = decodedUri.endsWith(".mp3") || mime == "audio/mpeg" || mime == "audio/mp3"
 
         if (!isMp3) {
+            val ext = detectExtension(decodedUri, mime)
+            if (ext in jaudiotaggerExtensions) {
+                return writeWithJaudiotagger(context, uri, ext, track, coverBytes)
+            }
             return TagUpdateResult(
                 success = true,
-                message = "Saved metadata in library (direct file tag writing is supported for MP3 files)"
+                message = "Saved metadata in library"
             )
         }
 
@@ -98,6 +107,72 @@ object DirectTagWriter {
             TagUpdateResult(false, e.localizedMessage ?: "Failed to write tags")
         } finally {
             runCatching { tempSource.delete() }
+        }
+    }
+
+    private fun detectExtension(decodedUri: String, mime: String): String {
+        val byExt = decodedUri.substringAfterLast('.', "").substringBefore('?').trim()
+        if (byExt in jaudiotaggerExtensions) return byExt
+        return when {
+            mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "m4a"
+            mime.contains("flac") -> "flac"
+            mime.contains("ogg") -> "ogg"
+            mime.contains("wav") -> "wav"
+            else -> ""
+        }
+    }
+
+    private fun writeWithJaudiotagger(
+        context: Context,
+        uri: Uri,
+        ext: String,
+        track: TrackEntity,
+        coverBytes: ByteArray?
+    ): TagUpdateResult {
+        val tempFile = File(context.cacheDir, "tag_edit_${track.id}_${System.nanoTime()}.$ext")
+        val artTemp = File(context.cacheDir, "tag_art_${track.id}_${System.nanoTime()}.jpg")
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { out -> input.copyTo(out) }
+            } ?: return TagUpdateResult(true, "Saved metadata in library (source file unreadable)")
+
+            TagOptionSingleton.getInstance().isAndroid = true
+            val audioFile = AudioFileIO.read(tempFile)
+            val tag = audioFile.tagOrCreateAndSetDefault
+            tag.setField(FieldKey.TITLE, track.title)
+            tag.setField(FieldKey.ARTIST, track.artist)
+            if (track.albumArtist.isNotBlank()) tag.setField(FieldKey.ALBUM_ARTIST, track.albumArtist)
+            if (track.composer.isNotBlank()) tag.setField(FieldKey.COMPOSER, track.composer)
+            tag.setField(FieldKey.ALBUM, track.album)
+            if (track.year > 0) tag.setField(FieldKey.YEAR, track.year.toString())
+            if (track.genre.isNotBlank()) tag.setField(FieldKey.GENRE, track.genre)
+            if (track.bpm > 0) tag.setField(FieldKey.BPM, track.bpm.toString())
+            if (track.trackNumber > 0) tag.setField(FieldKey.TRACK, track.trackNumber.toString())
+            if (coverBytes != null && coverBytes.isNotEmpty()) {
+                artTemp.writeBytes(coverBytes)
+                val artwork = ArtworkFactory.createArtworkFromFile(artTemp)
+                tag.deleteArtworkField()
+                tag.setField(artwork)
+            }
+            audioFile.commit()
+
+            val newSize = tempFile.length()
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                tempFile.inputStream().use { it.copyTo(out, 64 * 1024) }
+                out.flush()
+            } ?: return TagUpdateResult(true, "Saved metadata in library (file is read-only)")
+
+            TagUpdateResult(
+                success = true,
+                message = "Tags written to ${track.title} (.${ext.uppercase()})",
+                updatedFileSizeBytes = newSize
+            )
+        } catch (_: Exception) {
+            // Preserve library DB save even if a container variant is unsupported
+            TagUpdateResult(true, "Saved metadata in library")
+        } finally {
+            runCatching { tempFile.delete() }
+            runCatching { artTemp.delete() }
         }
     }
 

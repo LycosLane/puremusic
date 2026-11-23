@@ -29,10 +29,10 @@
 
 | **Sound, Lyrics & Tagging** | **Privacy & Design** |
 | :--- | :--- |
-| **Custom 5-Band EQ:** Editable built-in presets (with Reset) plus unlimited named custom presets, hidden cleanly when EQ is off. | **Zero Bloat:** No ads, no account, and zero background tracking. |
+| **Custom 5-Band EQ & Sleep Timer:** Editable built-in presets (with Reset), unlimited custom presets, and sleep timer (`15/30/45/60m`). | **Zero Bloat:** No ads, no account, and zero background tracking. |
 | **Opt-In Synced Lyrics:** Reads local `.lrc` / MP3 tags first, manual LRCLib lookup on demand, `-0.25s / +0.25s` timing nudge, selective `.lrc` disk export. | **Scoped Folder Access:** Fast delta library scanning without broad storage permissions. |
-| **Non-Destructive Trim & Effects:** Per-track Start/End Trim, 0-10s Fade-In/Out, Pitch (`-12..+12`), Speed (`0.50x - 2.00x`), Intro/Outro silence skip. | **Pure Suite Look:** Light/Dark themes with 6 accents (default Violet), English + German UI switch. |
-| **Online Tag Diff & MP3 Writer:** Compare field-by-field and save tags + cover art into `.mp3` ID3v2.3 files. | **Portable Data:** Local playlists and JSON settings backup/restore. |
+| **Audio Safety & Non-Destructive Trim:** ReplayGain normalization, Hearing Guard max volume cap, Start/End Trim, Fade-In/Out, Pitch, Speed, and Silence Skip. | **Adaptive Now Playing UI:** Cover-art palette tinting, grouped transport card, quick audio output switcher, Light/Dark themes with 6 accents, EN/DE switch. |
+| **Complete Song Info & Multi-Format Tags:** 1-tap offline genres, online metadata diff, cover art, and direct writing to `.mp3`, `.m4a`, `.flac`, `.ogg`, and `.wav`. | **Portable Data:** Local playlists and JSON settings backup/restore. |
 
 > **Compatibility:** Android 10+ (API 29) | Plays MP3, M4A, FLAC, OGG, Opus, and WAV files from your folders.
 
@@ -101,10 +101,10 @@ gradle assembleDebug
 <details>
 <summary>Show technical architecture and implementation notes</summary>
 
-* **UI & Architecture:** 100% Kotlin, Jetpack Compose, Material 3, single-activity navigation, in-memory `LruCache` bitmap caching (`CoverBitmapCache`), ART Baseline Profile (`androidx.profileinstaller`).
-* **Playback & DSP:** AndroidX Media3 (`ExoPlayer` + `MediaSessionService`), custom `FadeAudioProcessor` for live PCM trim/fade/silence-skip, Sonic pitch and speed shifting, dual-deck headroom-safe S-curve crossfade with `TBPM` tempo matching (`PartyMixCalculator`).
+* **UI & Architecture:** 100% Kotlin, Jetpack Compose, Material 3, AndroidX Palette cover tinting, in-memory `LruCache` bitmap caching (`CoverBitmapCache`), ART Baseline Profile (`androidx.profileinstaller`).
+* **Playback & DSP:** AndroidX Media3 (`ExoPlayer` + `MediaSessionService`), custom `FadeAudioProcessor` for live PCM trim/fade/silence-skip/ReplayGain/Hearing Guard, Sonic pitch and speed shifting, dual-deck headroom-safe S-curve crossfade with `TBPM` tempo matching (`PartyMixCalculator`), and Sleep Timer.
 * **Offline Mood Mix (`MoodMixEngine`):** 2D `(StyleFamily, Intensity)` scoring matrix across `ELECTRONIC`, `URBAN`, `POP`, `ROCK`, `ACOUSTIC`, `FILM`, and isolated islands (`KIDS`, `SPOKEN`, `CLASSICAL`, `SCHLAGER`); ID3v1 numeric genre decoding, multi-genre splitting, normalized album-series Jaccard matching, artist-only untagged fallback, skip-feedback penalties, and bounded `ConcurrentHashMap` caches on `Dispatchers.Default`.
-* **Storage, Lyrics & Metadata:** Room + SQLite database (with non-destructive migrations), Scoped Storage (`DocumentsContract`) delta scanner preserving playlists/stats across rescans, `.lrc` parser + `USLT` reader + opt-in `LRCLib` client, HTTPS `OnlineMetadataClient`, and direct `.mp3` ID3v2.3 writer preserving untouched frames.
+* **Storage, Lyrics & Metadata:** Room + SQLite database (with non-destructive migrations), Scoped Storage (`DocumentsContract`) delta scanner preserving playlists/stats across rescans, `.lrc` parser + `USLT` reader + opt-in `LRCLib` client, HTTPS `OnlineMetadataClient`, direct `.mp3` ID3v2.3 writer, and `jaudiotagger` `.m4a`/`.flac`/`.ogg`/`.wav` tag writing.
 * **Quality Checks:** JUnit 4 unit test suite, Android Lint, and automated GitHub Actions release builds.
 
 </details>

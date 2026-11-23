@@ -39,6 +39,7 @@ data class TrackEntity(
     val genre: String = "",
     val bpm: Int = 0,
     val durationMs: Long = 0L,
+    val replayGainDb: Float = 0f,
     val coverPath: String? = null,
     // Play tracking
     val addedAtMs: Long,

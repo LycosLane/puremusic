@@ -54,6 +54,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_UPDATE_EQ = "com.lycoslane.puremusic.ACTION_UPDATE_EQ"
         const val ACTION_UPDATE_FADE = "com.lycoslane.puremusic.ACTION_UPDATE_FADE"
         const val ACTION_UPDATE_SILENCE_SKIP = "com.lycoslane.puremusic.ACTION_UPDATE_SILENCE_SKIP"
+        const val ACTION_UPDATE_AUDIO_GUARD = "com.lycoslane.puremusic.ACTION_UPDATE_AUDIO_GUARD"
         const val ACTION_CROSSFADE_NEXT = "com.lycoslane.puremusic.ACTION_CROSSFADE_NEXT"
         const val ACTION_CANCEL_CROSSFADE = "com.lycoslane.puremusic.ACTION_CANCEL_CROSSFADE"
 
@@ -64,6 +65,7 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_TRACK_DURATION_MS = "track_duration_ms"
         const val EXTRA_POSITION_MS = "position_ms"
         const val EXTRA_SKIP_SILENCE = "skip_intro_outro_silence"
+        const val EXTRA_GAIN_MULTIPLIER = "gain_multiplier"
 
         const val EXTRA_MEDIA_URI = "media_uri"
         const val EXTRA_TITLE = "title"
@@ -80,6 +82,7 @@ class PlaybackService : MediaSessionService() {
         val CMD_UPDATE_EQ = SessionCommand(ACTION_UPDATE_EQ, Bundle.EMPTY)
         val CMD_UPDATE_FADE = SessionCommand(ACTION_UPDATE_FADE, Bundle.EMPTY)
         val CMD_UPDATE_SILENCE_SKIP = SessionCommand(ACTION_UPDATE_SILENCE_SKIP, Bundle.EMPTY)
+        val CMD_UPDATE_AUDIO_GUARD = SessionCommand(ACTION_UPDATE_AUDIO_GUARD, Bundle.EMPTY)
         val CMD_CROSSFADE_NEXT = SessionCommand(ACTION_CROSSFADE_NEXT, Bundle.EMPTY)
         val CMD_CANCEL_CROSSFADE = SessionCommand(ACTION_CANCEL_CROSSFADE, Bundle.EMPTY)
     }
@@ -96,6 +99,7 @@ class PlaybackService : MediaSessionService() {
     private var eqEnabled = false
     private var eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
     private var skipIntroOutroSilence = false
+    private var currentGainMultiplier = 1.0f
     private var transientErrorRetryCount = 0
     private var crossfadeJob: Job? = null
 
@@ -141,6 +145,7 @@ class PlaybackService : MediaSessionService() {
                             .add(CMD_UPDATE_EQ)
                             .add(CMD_UPDATE_FADE)
                             .add(CMD_UPDATE_SILENCE_SKIP)
+                            .add(CMD_UPDATE_AUDIO_GUARD)
                             .add(CMD_CROSSFADE_NEXT)
                             .add(CMD_CANCEL_CROSSFADE)
                             .build()
@@ -201,6 +206,11 @@ class PlaybackService : MediaSessionService() {
                             deckProcessors.values.forEach { it.skipIntroOutroSilence = skipIntroOutroSilence }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
+                        ACTION_UPDATE_AUDIO_GUARD -> {
+                            currentGainMultiplier = args.getFloat(EXTRA_GAIN_MULTIPLIER, 1.0f).coerceIn(0.15f, 2.0f)
+                            deckProcessors.values.forEach { it.gainMultiplier = currentGainMultiplier }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
                         ACTION_CROSSFADE_NEXT -> {
                             startCrossfadeToNext(args)
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -219,6 +229,7 @@ class PlaybackService : MediaSessionService() {
     private fun createDeck(handleAudioFocus: Boolean): ExoPlayer {
         val processor = FadeAudioProcessor().apply {
             skipIntroOutroSilence = this@PlaybackService.skipIntroOutroSilence
+            gainMultiplier = this@PlaybackService.currentGainMultiplier
         }
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(

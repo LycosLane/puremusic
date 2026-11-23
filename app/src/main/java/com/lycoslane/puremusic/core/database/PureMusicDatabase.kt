@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistTrackCrossRef::class,
         TrackLyricsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PureMusicDatabase : RoomDatabase() {
@@ -44,6 +44,12 @@ abstract class PureMusicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `replayGainDb` REAL NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): PureMusicDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -51,7 +57,7 @@ abstract class PureMusicDatabase : RoomDatabase() {
                     PureMusicDatabase::class.java,
                     "puremusic.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
