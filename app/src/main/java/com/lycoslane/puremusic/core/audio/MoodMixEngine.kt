@@ -310,6 +310,8 @@ object MoodMixEngine {
     )
     private val decodedGenreCache = ConcurrentHashMap<String, String>()
     private val genreProfileCache = ConcurrentHashMap<String, GenreProfile>()
+    private val artistTokensCache = ConcurrentHashMap<String, Set<String>>()
+    private val albumTokensCache = ConcurrentHashMap<String, Set<String>>()
 
     private fun matchesKeyword(part: String, kw: String, requireWordBoundary: Boolean): Boolean {
         if (part == kw) return true
@@ -561,25 +563,36 @@ object MoodMixEngine {
 
     internal fun splitArtistTokens(artist: String): Set<String> {
         if (artist.isBlank()) return emptySet()
+        artistTokensCache[artist]?.let { return it }
         val lower = artist.trim().lowercase()
-        if (lower == "various" || lower == "various artists" || lower == "unknown artist") return emptySet()
-        return lower
-            .split(artistSplitRegex)
-            .map { it.trim() }
-            .filter { it.length >= 2 && it != "various" && it != "various artists" && it != "unknown artist" }
-            .toSet()
+        val result = if (lower == "various" || lower == "various artists" || lower == "unknown artist") {
+            emptySet()
+        } else {
+            lower
+                .split(artistSplitRegex)
+                .map { it.trim() }
+                .filter { it.length >= 2 && it != "various" && it != "various artists" && it != "unknown artist" }
+                .toSet()
+        }
+        if (artistTokensCache.size > 4096) artistTokensCache.clear()
+        artistTokensCache[artist] = result
+        return result
     }
 
     internal fun normalizedAlbumTokens(album: String): Set<String> {
         if (album.isBlank()) return emptySet()
+        albumTokensCache[album]?.let { return it }
         val cleaned = album.lowercase()
             .let { albumParenRegex.replace(it, " ") }
             .let { albumNumberRegex.replace(it, " ") }
             .let { albumPunctRegex.replace(it, " ") }
-        return cleaned.split(whitespaceRegex)
+        val result = cleaned.split(whitespaceRegex)
             .map { it.trim() }
             .filter { it.length >= 2 && it !in albumNoiseTokens }
             .toSet()
+        if (albumTokensCache.size > 4096) albumTokensCache.clear()
+        albumTokensCache[album] = result
+        return result
     }
 
     internal fun albumSeriesSimilarity(albumA: String, albumB: String): Float {
@@ -640,16 +653,21 @@ object MoodMixEngine {
         val candHasIsolated = candProfile.families.any { isIsolatedFamily(it) }
 
         // Compute non-genre context signals early for pragmatic triage of untagged tracks.
-        val candArtists = splitArtistTokens(candidate.artist) + splitArtistTokens(candidate.albumArtist)
+        val baseCandArtists = splitArtistTokens(candidate.artist)
+        val candArtists = if (candidate.albumArtist.isBlank() || candidate.albumArtist == candidate.artist) {
+            baseCandArtists
+        } else {
+            baseCandArtists + splitArtistTokens(candidate.albumArtist)
+        }
         val sharedArtist = curArtists.isNotEmpty() && curArtists.intersect(candArtists).isNotEmpty()
         val sameComposer = current.composer.isNotBlank() && candidate.composer.equals(current.composer, ignoreCase = true)
         val sameFolder = current.folderPath.isNotBlank() && candidate.folderPath == current.folderPath
-        val albumSeriesSim = if (curAlbumTokens.isNotEmpty() && candidate.album.isNotBlank()) {
-            albumSeriesSimilarity(curAlbumTokens, candidate.album)
-        } else {
-            0f
-        }
         val sameExactAlbum = current.album.isNotBlank() && candidate.album.equals(current.album, ignoreCase = true)
+        val albumSeriesSim = when {
+            curAlbumTokens.isEmpty() || candidate.album.isBlank() -> 0f
+            sameExactAlbum -> 1f
+            else -> albumSeriesSimilarity(curAlbumTokens, candidate.album)
+        }
         val hasContextLink = sharedArtist || sameFolder || sameExactAlbum || albumSeriesSim >= 0.6f
 
         // 1. Isolated island barrier (Kids, Spoken, Classical, Schlager never leak into other moods)
