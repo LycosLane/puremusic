@@ -142,6 +142,62 @@ class PureMusicViewModel(
         preferences.update { it.copy(languageCode = langCode) }
     }
 
+    fun saveEqPreset(id: String?, name: String, bandsMb: List<Int>) {
+        val cleanName = name.trim().ifBlank { "Custom" }
+        val normalizedBands = List(5) { bandsMb.getOrElse(it) { 0 }.coerceIn(-1200, 1200) }
+        var assignedId = id
+        preferences.update { s ->
+            val existing = id?.let { targetId -> s.eqPresets.indexOfFirst { it.id == targetId } } ?: -1
+            val updatedList = if (existing >= 0) {
+                s.eqPresets.toMutableList().apply {
+                    val cur = this[existing]
+                    this[existing] = cur.copy(name = cleanName, bandsMb = normalizedBands)
+                }
+            } else {
+                val newId = "custom_${System.currentTimeMillis()}"
+                assignedId = newId
+                s.eqPresets + com.lycoslane.puremusic.core.audio.EqPresetItem(
+                    id = newId,
+                    name = cleanName,
+                    bandsMb = normalizedBands,
+                    isBuiltIn = false
+                )
+            }
+            s.copy(eqPresets = updatedList)
+        }
+        val activeId = assignedId ?: return
+        playerController.updateEqualizer(true, activeId, normalizedBands)
+    }
+
+    fun deleteEqPreset(id: String) {
+        preferences.update { s ->
+            val target = s.eqPresets.firstOrNull { it.id == id }
+            if (target == null || target.isBuiltIn) {
+                s
+            } else {
+                s.copy(eqPresets = s.eqPresets.filterNot { it.id == id })
+            }
+        }
+        val st = playerController.state.value
+        if (st.eqPreset == id) {
+            playerController.updateEqualizer(st.eqEnabled, "custom", st.eqBandsMb)
+        }
+    }
+
+    fun resetBuiltInEqPreset(id: String) {
+        val factoryItem = com.lycoslane.puremusic.core.audio.EqPresets.defaultPresets.firstOrNull { it.id == id } ?: return
+        preferences.update { s ->
+            val updated = s.eqPresets.map { item ->
+                if (item.id == id) factoryItem else item
+            }
+            s.copy(eqPresets = updated)
+        }
+        val st = playerController.state.value
+        if (st.eqPreset == id) {
+            playerController.updateEqualizer(st.eqEnabled, id, factoryItem.bandsMb)
+        }
+    }
+
     fun previewMoodMixNext(config: MoodMixConfig): List<TrackEntity> {
         val s = playerState.value
         val current = s.currentTrack ?: allTracks.value.firstOrNull() ?: return emptyList()

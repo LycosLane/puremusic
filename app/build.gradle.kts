@@ -22,8 +22,8 @@ android {
         applicationId = "com.lycoslane.puremusic"
         minSdk = 29
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.3.4"
+        versionCode = 16
+        versionName = "0.3.5"
     }
 
     lint {
@@ -105,4 +105,5 @@ dependencies {
     implementation(libs.androidx.media3.session)
 
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.profileinstaller)
 }

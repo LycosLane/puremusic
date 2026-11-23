@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +58,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -78,6 +83,7 @@ import com.lycoslane.puremusic.core.audio.EqPresets
 import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.ShuffleMode
 import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.ui.components.EqPresetsManagerDialog
 import com.lycoslane.puremusic.ui.components.rememberCoverBitmap
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
@@ -689,10 +695,20 @@ private fun EnergyFlowButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: () -> Unit) {
     val state by viewModel.playerState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val track = state.currentTrack
+    val eqPresets = settings.eqPresets
+    val activePreset = eqPresets.firstOrNull { it.id == state.eqPreset }
+    val isModifiedFromSelected = activePreset != null && activePreset.bandsMb != state.eqBandsMb
+    val isModifiedBuiltIn = activePreset?.isBuiltIn == true &&
+        EqPresets.defaultBandsFor(activePreset.id)?.let { it != state.eqBandsMb } == true
+    var showPresetsDialog by remember { mutableStateOf(false) }
+    var showSaveNewDialog by remember { mutableStateOf(false) }
+    var saveNewName by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -711,18 +727,36 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
 
         // EQ Presets & 5-Band EQ Sliders (visible only while EQ is enabled; band positions remain saved)
         AnimatedVisibility(visible = state.eqEnabled) {
+            val quickPresets = remember(eqPresets, state.eqPreset) {
+                val top = eqPresets.take(4)
+                val extraActive = eqPresets.firstOrNull { it.id == state.eqPreset }
+                if (extraActive != null && top.none { it.id == extraActive.id }) {
+                    eqPresets.take(3) + extraActive
+                } else {
+                    top
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EqPresets.presets.keys.forEach { presetKey ->
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    quickPresets.forEach { preset ->
+                        val isSelected = state.eqPreset == preset.id
+                        val chipText = if (isSelected && isModifiedFromSelected) "${preset.name}*" else preset.name
                         FilterChip(
-                            selected = state.eqPreset == presetKey,
-                            onClick = {
-                                val bands = EqPresets.presets[presetKey] ?: listOf(0, 0, 0, 0, 0)
-                                viewModel.playerController.updateEqualizer(true, presetKey, bands)
-                            },
-                            label = { Text(presetKey.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
+                            selected = isSelected,
+                            onClick = { viewModel.playerController.updateEqualizer(true, preset.id, preset.bandsMb) },
+                            label = { Text(chipText, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                         )
                     }
+                    FilterChip(
+                        selected = false,
+                        onClick = { showPresetsDialog = true },
+                        leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("More (${eqPresets.size})", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                    )
                 }
 
                 val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
@@ -733,14 +767,98 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
                             value = levelMb.toFloat(),
                             onValueChange = { newVal ->
                                 val updated = state.eqBandsMb.toMutableList().apply { this[idx] = newVal.roundToInt() }
-                                viewModel.playerController.updateEqualizer(true, "custom", updated)
+                                val keepId = activePreset?.id ?: "custom"
+                                viewModel.playerController.updateEqualizer(true, keepId, updated)
                             },
                             valueRange = -1200f..1200f,
                             modifier = Modifier.weight(0.8f)
                         )
                     }
                 }
+
+                if (isModifiedFromSelected || activePreset == null || isModifiedBuiltIn) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (activePreset != null && isModifiedFromSelected) {
+                            OutlinedButton(
+                                onClick = { viewModel.saveEqPreset(activePreset.id, activePreset.name, state.eqBandsMb) }
+                            ) {
+                                Text("Save ${activePreset.name}", maxLines = 1)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                saveNewName = ""
+                                showSaveNewDialog = true
+                            }
+                        ) {
+                            Text("Save as New", maxLines = 1)
+                        }
+                        if (activePreset?.isBuiltIn == true && isModifiedBuiltIn) {
+                            TextButton(
+                                onClick = { viewModel.resetBuiltInEqPreset(activePreset.id) }
+                            ) {
+                                Text("Reset Default")
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        if (showPresetsDialog) {
+            EqPresetsManagerDialog(
+                presets = eqPresets,
+                activePresetId = state.eqPreset,
+                currentBandsMb = state.eqBandsMb,
+                onSelectPreset = { preset ->
+                    viewModel.playerController.updateEqualizer(true, preset.id, preset.bandsMb)
+                },
+                onSaveNewPreset = { name, bands ->
+                    viewModel.saveEqPreset(null, name, bands)
+                },
+                onRenamePreset = { id, newName, bands ->
+                    viewModel.saveEqPreset(id, newName, bands)
+                },
+                onDeletePreset = { id ->
+                    viewModel.deleteEqPreset(id)
+                },
+                onResetBuiltIn = { id ->
+                    viewModel.resetBuiltInEqPreset(id)
+                },
+                onDismiss = { showPresetsDialog = false }
+            )
+        }
+
+        if (showSaveNewDialog) {
+            AlertDialog(
+                onDismissRequest = { showSaveNewDialog = false },
+                title = { Text("Save New EQ Preset") },
+                text = {
+                    OutlinedTextField(
+                        value = saveNewName,
+                        onValueChange = { saveNewName = it },
+                        placeholder = { Text("e.g. Car Audio") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = saveNewName.isNotBlank(),
+                        onClick = {
+                            viewModel.saveEqPreset(null, saveNewName.trim(), state.eqBandsMb)
+                            showSaveNewDialog = false
+                        }
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSaveNewDialog = false }) { Text("Cancel") }
+                }
+            )
         }
 
         // Pitch & Speed

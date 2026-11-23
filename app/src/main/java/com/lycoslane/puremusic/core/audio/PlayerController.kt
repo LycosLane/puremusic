@@ -826,6 +826,21 @@ class PlayerController(
         }
     }
 
+    fun moveQueueGroup(draggedUid: Long, selectedUids: Set<Long>, targetIndex: Int) {
+        _state.update { s ->
+            if (s.queueItems.size < 2) return@update s
+            val currentUid = s.queueItems.getOrNull(s.currentIndex)?.uid
+            val updated = QueueOperations.moveGroupToPosition(
+                queue = s.queueItems,
+                draggedUid = draggedUid,
+                selectedUids = selectedUids,
+                targetIndex = targetIndex
+            )
+            val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
+            s.copy(queueItems = updated, currentIndex = newCurIdx)
+        }
+    }
+
     fun removeQueueItems(selectedUids: Set<Long>) {
         if (selectedUids.isEmpty()) return
         val before = _state.value

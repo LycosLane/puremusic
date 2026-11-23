@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lycoslane.puremusic.core.database.TrackEntity
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.Normalizer
 
 enum class FindCategory(val label: String) {
@@ -61,6 +63,8 @@ private data class FindEntry(
     val tracks: List<TrackEntity>,
     val directTrack: TrackEntity? = null
 )
+
+private val findTokenSplitRegex = Regex("[\\s\\-_/&+.,()\\[\\]]+")
 
 private fun normalizeFindPrefix(input: String): String {
     val pre = input.lowercase()
@@ -80,12 +84,64 @@ private fun normalizeFindPrefix(input: String): String {
 }
 
 private fun tokenizeFindName(name: String): List<String> {
-    val rawTokens = name.split(Regex("[\\s\\-_/&+.,()\\[\\]]+"))
+    val rawTokens = name.split(findTokenSplitRegex)
         .map { normalizeFindPrefix(it) }
         .filter { it.isNotEmpty() }
     val full = normalizeFindPrefix(name)
     return if (full.isNotEmpty() && full !in rawTokens) rawTokens + full else rawTokens
 }
+
+private fun buildFindEntries(allTracks: List<TrackEntity>, category: FindCategory): List<FindEntry> =
+    when (category) {
+        FindCategory.ARTIST -> {
+            allTracks.groupBy { it.artist.ifBlank { "Unknown Artist" } }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                .entries.map { (name, tracks) ->
+                    FindEntry(
+                        id = "artist_$name",
+                        title = name,
+                        tokens = tokenizeFindName(name),
+                        tracks = tracks
+                    )
+                }
+        }
+        FindCategory.ALBUM -> {
+            allTracks.groupBy { it.album.ifBlank { "Unknown Album" } }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                .entries.map { (name, tracks) ->
+                    FindEntry(
+                        id = "album_$name",
+                        title = name,
+                        tokens = tokenizeFindName(name),
+                        tracks = tracks.sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title }))
+                    )
+                }
+        }
+        FindCategory.SONG -> {
+            allTracks.sortedBy { it.title.lowercase() }
+                .map { track ->
+                    FindEntry(
+                        id = "song_${track.id}",
+                        title = track.title.ifBlank { "Unknown Track" },
+                        tokens = tokenizeFindName(track.title),
+                        tracks = listOf(track),
+                        directTrack = track
+                    )
+                }
+        }
+        FindCategory.GENRE -> {
+            allTracks.groupBy { it.genre.ifBlank { "Unknown Genre" } }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                .entries.map { (name, tracks) ->
+                    FindEntry(
+                        id = "genre_$name",
+                        title = name,
+                        tokens = tokenizeFindName(name),
+                        tracks = tracks
+                    )
+                }
+        }
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -118,56 +174,10 @@ fun FindScreen(
         }
     }
 
-    val entries = remember(allTracks, category) {
-        when (category) {
-            FindCategory.ARTIST -> {
-                allTracks.groupBy { it.artist.ifBlank { "Unknown Artist" } }
-                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                    .entries.map { (name, tracks) ->
-                        FindEntry(
-                            id = "artist_$name",
-                            title = name,
-                            tokens = tokenizeFindName(name),
-                            tracks = tracks
-                        )
-                    }
-            }
-            FindCategory.ALBUM -> {
-                allTracks.groupBy { it.album.ifBlank { "Unknown Album" } }
-                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                    .entries.map { (name, tracks) ->
-                        FindEntry(
-                            id = "album_$name",
-                            title = name,
-                            tokens = tokenizeFindName(name),
-                            tracks = tracks.sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title }))
-                        )
-                    }
-            }
-            FindCategory.SONG -> {
-                allTracks.sortedBy { it.title.lowercase() }
-                    .map { track ->
-                        FindEntry(
-                            id = "song_${track.id}",
-                            title = track.title.ifBlank { "Unknown Track" },
-                            tokens = tokenizeFindName(track.title),
-                            tracks = listOf(track),
-                            directTrack = track
-                        )
-                    }
-            }
-            FindCategory.GENRE -> {
-                allTracks.groupBy { it.genre.ifBlank { "Unknown Genre" } }
-                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                    .entries.map { (name, tracks) ->
-                        FindEntry(
-                            id = "genre_$name",
-                            title = name,
-                            tokens = tokenizeFindName(name),
-                            tracks = tracks
-                        )
-                    }
-            }
+    var entries by remember { mutableStateOf<List<FindEntry>>(emptyList()) }
+    LaunchedEffect(allTracks, category) {
+        entries = withContext(Dispatchers.Default) {
+            buildFindEntries(allTracks, category)
         }
     }
 

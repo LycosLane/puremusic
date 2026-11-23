@@ -3,12 +3,16 @@ package com.lycoslane.puremusic.core.preferences
 import android.content.Context
 import android.content.SharedPreferences
 import com.lycoslane.puremusic.core.audio.EnergyFlow
+import com.lycoslane.puremusic.core.audio.EqPresetItem
+import com.lycoslane.puremusic.core.audio.EqPresets
 import com.lycoslane.puremusic.core.audio.MoodMixConfig
 import com.lycoslane.puremusic.ui.theme.PureAccent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ViewMode { GRID, LIST }
@@ -30,6 +34,7 @@ data class AppSettings(
     val eqEnabled: Boolean = false,
     val eqPreset: String = "flat",
     val eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val eqPresets: List<EqPresetItem> = EqPresets.defaultPresets,
     // Mood Mix
     val moodMix: MoodMixConfig = MoodMixConfig(),
     // Party Mode (DJ Crossfade + Optional Soft BPM Match)
@@ -90,6 +95,7 @@ class AppPreferences(context: Context) {
             eqEnabled = prefs.getBoolean("eq_enabled", false),
             eqPreset = prefs.getString("eq_preset", "flat") ?: "flat",
             eqBandsMb = bands,
+            eqPresets = decodeEqPresets(prefs.getString("eq_presets_json", null)),
             moodMix = MoodMixConfig(
                 enabled = prefs.getBoolean("mood_enabled", false),
                 discoveryWeight = prefs.getFloat("mood_discovery", 0.5f).coerceIn(0f, 1f),
@@ -129,6 +135,7 @@ class AppPreferences(context: Context) {
             .putBoolean("eq_enabled", s.eqEnabled)
             .putString("eq_preset", s.eqPreset)
             .putString("eq_bands_mb", s.eqBandsMb.joinToString(","))
+            .putString("eq_presets_json", encodeEqPresets(s.eqPresets))
             .putBoolean("mood_enabled", s.moodMix.enabled)
             .putFloat("mood_discovery", s.moodMix.discoveryWeight)
             .putString("mood_energy_flow", s.moodMix.energyFlow.name)
@@ -140,5 +147,51 @@ class AppPreferences(context: Context) {
             .putInt("play_threshold_sec", s.playThresholdMinSeconds)
             .putStringSet("music_roots", s.musicRootPaths)
             .apply()
+    }
+
+    private fun decodeEqPresets(rawJson: String?): List<EqPresetItem> {
+        if (rawJson.isNullOrBlank()) return EqPresets.defaultPresets
+        return runCatching {
+            val arr = JSONArray(rawJson)
+            val parsed = ArrayList<EqPresetItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+                val bandsJson = obj.optJSONArray("bandsMb")
+                val bands = List(5) { bandIdx ->
+                    (bandsJson?.optInt(bandIdx, 0) ?: 0).coerceIn(-1200, 1200)
+                }
+                parsed.add(
+                    EqPresetItem(
+                        id = id,
+                        name = name,
+                        bandsMb = bands,
+                        isBuiltIn = obj.optBoolean("isBuiltIn", false)
+                    )
+                )
+            }
+            if (parsed.isEmpty()) {
+                EqPresets.defaultPresets
+            } else {
+                val existingIds = parsed.map { it.id }.toSet()
+                val missingDefaults = EqPresets.defaultPresets.filter { it.id !in existingIds }
+                missingDefaults + parsed
+            }
+        }.getOrDefault(EqPresets.defaultPresets)
+    }
+
+    private fun encodeEqPresets(presets: List<EqPresetItem>): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(JSONObject().apply {
+                put("id", preset.id)
+                put("name", preset.name)
+                put("isBuiltIn", preset.isBuiltIn)
+                put("bandsMb", JSONArray(preset.bandsMb))
+            })
+        }
+        return arr.toString()
     }
 }

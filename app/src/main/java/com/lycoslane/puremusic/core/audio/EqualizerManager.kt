@@ -2,14 +2,26 @@ package com.lycoslane.puremusic.core.audio
 
 import android.media.audiofx.Equalizer
 
+data class EqPresetItem(
+    val id: String,
+    val name: String,
+    val bandsMb: List<Int>,
+    val isBuiltIn: Boolean = false
+)
+
 object EqPresets {
-    val presets: Map<String, List<Int>> = mapOf(
-        "flat" to listOf(0, 0, 0, 0, 0),
-        "bass" to listOf(600, 400, 0, -100, 0),
-        "vocal" to listOf(-200, 0, 400, 300, 100),
-        "electronic" to listOf(500, 200, 0, 300, 500),
-        "rock" to listOf(400, 200, -100, 300, 400)
+    val defaultPresets: List<EqPresetItem> = listOf(
+        EqPresetItem("flat", "Flat", listOf(0, 0, 0, 0, 0), isBuiltIn = true),
+        EqPresetItem("bass", "Bass", listOf(600, 400, 0, -100, 0), isBuiltIn = true),
+        EqPresetItem("vocal", "Vocal", listOf(-200, 0, 400, 300, 100), isBuiltIn = true),
+        EqPresetItem("electronic", "Electronic", listOf(500, 200, 0, 300, 500), isBuiltIn = true),
+        EqPresetItem("rock", "Rock", listOf(400, 200, -100, 300, 400), isBuiltIn = true)
     )
+
+    val presets: Map<String, List<Int>> = defaultPresets.associate { it.id to it.bandsMb }
+
+    fun defaultBandsFor(id: String): List<Int>? =
+        defaultPresets.firstOrNull { it.id == id }?.bandsMb
 }
 
 class EqualizerManager {

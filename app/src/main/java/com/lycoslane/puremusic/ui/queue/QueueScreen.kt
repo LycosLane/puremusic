@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
@@ -54,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,19 +66,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.lycoslane.puremusic.R
 import com.lycoslane.puremusic.core.audio.QueueItem
 import com.lycoslane.puremusic.core.audio.QueueRepeatMode
 import com.lycoslane.puremusic.ui.library.AlbumThumb
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -94,10 +101,16 @@ fun QueueScreen(
     var selectedUids by remember { mutableStateOf(setOf<Long>()) }
     var quickMenuIndex by remember { mutableStateOf<Int?>(null) }
     var showPartyModeSheet by remember { mutableStateOf(false) }
+    var draggedUid by remember { mutableStateOf<Long?>(null) }
+    var dragStartIndex by remember { mutableIntStateOf(0) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var editRowHeightPx by remember { mutableIntStateOf(160) }
 
     BackHandler(enabled = isEditMode) {
         isEditMode = false
         selectedUids = emptySet()
+        draggedUid = null
+        dragOffsetY = 0f
     }
 
     LaunchedEffect(state.queueItems) {
@@ -191,6 +204,8 @@ fun QueueScreen(
                         if (isEditMode) {
                             isEditMode = false
                             selectedUids = emptySet()
+                            draggedUid = null
+                            dragOffsetY = 0f
                         } else {
                             isEditMode = true
                         }
@@ -344,18 +359,53 @@ fun QueueScreen(
                     }
 
                     if (isEditMode) {
+                        val isDraggingThis = draggedUid == item.uid
+                        val activeTargetIdx = if (draggedUid != null && state.queueItems.isNotEmpty()) {
+                            (dragStartIndex + (dragOffsetY / editRowHeightPx.coerceAtLeast(1)).roundToInt())
+                                .coerceIn(0, state.queueItems.lastIndex)
+                        } else {
+                            -1
+                        }
+                        val isDropTarget = draggedUid != null && activeTargetIdx == index && !isDraggingThis
+                        val movingGroupCount = if (isSelected && selectedUids.size > 1) selectedUids.size else 1
                         QueueEditRow(
                             index = index,
                             item = item,
                             isCurrent = isCurrent,
                             isSelected = isSelected,
+                            isDragging = isDraggingThis,
+                            isDropTarget = isDropTarget,
+                            dragTranslationY = if (isDraggingThis) dragOffsetY else 0f,
+                            movingGroupCount = movingGroupCount,
                             rowBackground = rowBackground,
+                            onMeasuredHeight = { h -> if (h > 0) editRowHeightPx = h },
                             onToggleSelect = {
                                 selectedUids = if (isSelected) selectedUids - item.uid else selectedUids + item.uid
                             },
                             onLongPress = {
                                 selectedUids = selectedUids + item.uid
                                 quickMenuIndex = index
+                            },
+                            onDragStart = {
+                                draggedUid = item.uid
+                                dragStartIndex = index
+                                dragOffsetY = 0f
+                            },
+                            onDragDelta = { deltaY -> dragOffsetY += deltaY },
+                            onDragFinish = {
+                                val targetIdx = if (state.queueItems.isEmpty()) {
+                                    0
+                                } else {
+                                    (dragStartIndex + (dragOffsetY / editRowHeightPx.coerceAtLeast(1)).roundToInt())
+                                        .coerceIn(0, state.queueItems.lastIndex)
+                                }
+                                viewModel.playerController.moveQueueGroup(item.uid, selectedUids, targetIdx)
+                                draggedUid = null
+                                dragOffsetY = 0f
+                            },
+                            onDragCancel = {
+                                draggedUid = null
+                                dragOffsetY = 0f
                             }
                         )
                     } else {
@@ -512,40 +562,116 @@ private fun QueueEditRow(
     item: QueueItem,
     isCurrent: Boolean,
     isSelected: Boolean,
+    isDragging: Boolean,
+    isDropTarget: Boolean,
+    dragTranslationY: Float,
+    movingGroupCount: Int,
     rowBackground: androidx.compose.ui.graphics.Color,
+    onMeasuredHeight: (Int) -> Unit,
     onToggleSelect: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragFinish: () -> Unit,
+    onDragCancel: () -> Unit
 ) {
-    Row(
+    val haptic = LocalHapticFeedback.current
+    val latestDragStart by rememberUpdatedState(onDragStart)
+    val latestDragDelta by rememberUpdatedState(onDragDelta)
+    val latestDragFinish by rememberUpdatedState(onDragFinish)
+    val latestDragCancel by rememberUpdatedState(onDragCancel)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowBackground)
-            .combinedClickable(onClick = onToggleSelect, onLongClick = onLongPress)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .zIndex(if (isDragging) 2f else 0f)
+            .graphicsLayer {
+                translationY = dragTranslationY
+                if (isDragging) {
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                    shadowElevation = 10f
+                }
+            }
+            .onSizeChanged { onMeasuredHeight(it.height) }
     ) {
-        Checkbox(
-            checked = isSelected,
-            onCheckedChange = { onToggleSelect() }
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        AlbumThumb(item.track.coverPath, Modifier.size(42.dp))
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (isCurrent) "▶ ${item.track.title}" else "${index + 1}. ${item.track.title}",
-                fontWeight = if (isCurrent || isSelected) FontWeight.Bold else FontWeight.Normal,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (isDropTarget) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(MaterialTheme.colorScheme.primary)
             )
-            Text(
-                text = item.track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (isDragging) MaterialTheme.colorScheme.secondaryContainer else rowBackground)
+                .combinedClickable(onClick = onToggleSelect, onLongClick = onLongPress)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggleSelect() }
             )
+            Spacer(modifier = Modifier.width(6.dp))
+            AlbumThumb(item.track.coverPath, Modifier.size(42.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isCurrent) "▶ ${item.track.title}" else "${index + 1}. ${item.track.title}",
+                    fontWeight = if (isCurrent || isSelected || isDragging) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isDragging && movingGroupCount > 1) {
+                        "${item.track.artist}  •  Moving $movingGroupCount selected"
+                    } else {
+                        item.track.artist
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isDragging && movingGroupCount > 1) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .pointerInput(item.uid) {
+                        detectDragGestures(
+                            onDragStart = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestDragStart()
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                latestDragDelta(dragAmount.y)
+                            },
+                            onDragEnd = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestDragFinish()
+                            },
+                            onDragCancel = {
+                                latestDragCancel()
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Reorder",
+                    tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

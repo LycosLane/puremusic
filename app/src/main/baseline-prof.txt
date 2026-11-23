@@ -1,0 +1,8 @@
+Lcom/lycoslane/puremusic/MainActivity;
+HSPLcom/lycoslane/puremusic/MainActivity;->**(**)**
+Lcom/lycoslane/puremusic/ui/**;
+HSPLcom/lycoslane/puremusic/ui/**;->**(**)**
+Lcom/lycoslane/puremusic/core/audio/**;
+HSPLcom/lycoslane/puremusic/core/audio/**;->**(**)**
+Lcom/lycoslane/puremusic/core/database/**;
+HSPLcom/lycoslane/puremusic/core/database/**;->**(**)**

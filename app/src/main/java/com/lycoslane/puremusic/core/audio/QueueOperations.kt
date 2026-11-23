@@ -161,4 +161,30 @@ object QueueOperations {
         remaining.addAll(newCurIdx + 1, toMove)
         return remaining
     }
+
+    /**
+     * Moves either a single dragged queue item or a multi-select group to [targetIndex].
+     * When multiple items are selected and [draggedUid] is part of the selection, [draggedUid]
+     * is placed first at the target position and all remaining selected items follow immediately
+     * after it in their original relative order.
+     */
+    fun moveGroupToPosition(
+        queue: List<QueueItem>,
+        draggedUid: Long,
+        selectedUids: Set<Long>,
+        targetIndex: Int
+    ): List<QueueItem> {
+        if (queue.size < 2) return queue
+        val draggedItem = queue.firstOrNull { it.uid == draggedUid } ?: return queue
+        val movingBlock = if (draggedUid in selectedUids && selectedUids.size > 1) {
+            listOf(draggedItem) + queue.filter { it.uid in selectedUids && it.uid != draggedUid }
+        } else {
+            listOf(draggedItem)
+        }
+        val movingUids = movingBlock.mapTo(HashSet(movingBlock.size)) { it.uid }
+        val remaining = queue.filterNot { it.uid in movingUids }.toMutableList()
+        val insertPos = targetIndex.coerceIn(0, remaining.size)
+        remaining.addAll(insertPos, movingBlock)
+        return remaining
+    }
 }

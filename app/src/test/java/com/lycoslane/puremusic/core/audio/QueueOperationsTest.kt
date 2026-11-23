@@ -95,4 +95,21 @@ class QueueOperationsTest {
         assertEquals(0, prevIdx)
         assertEquals(listOf(5L, 1L, 2L, 3L, 4L, 6L, 7L, 8L), updated.map { it.id })
     }
+
+    @Test
+    fun moveGroupToPositionPlacesDraggedAnchorFirstAndPreservesGroupOrder() {
+        val items = (1L..5L).map { QueueItem(uid = it * 10L, track = track(it)) }
+
+        // Single track drag down: uid 20 -> targetIndex 3
+        val singleDown = QueueOperations.moveGroupToPosition(items, draggedUid = 20L, selectedUids = emptySet(), targetIndex = 3)
+        assertEquals(listOf(10L, 30L, 40L, 20L, 50L), singleDown.map { it.uid })
+
+        // Non-adjacent multi-select {20, 40}, dragging 40 UP to index 0 -> 40 first, then 20
+        val multiUp = QueueOperations.moveGroupToPosition(items, draggedUid = 40L, selectedUids = setOf(20L, 40L), targetIndex = 0)
+        assertEquals(listOf(40L, 20L, 10L, 30L, 50L), multiUp.map { it.uid })
+
+        // Non-adjacent multi-select {10, 30, 50}, dragging 10 DOWN to index 2 -> 10 first, then 30, 50
+        val multiDown = QueueOperations.moveGroupToPosition(items, draggedUid = 10L, selectedUids = setOf(10L, 30L, 50L), targetIndex = 2)
+        assertEquals(listOf(20L, 40L, 10L, 30L, 50L), multiDown.map { it.uid })
+    }
 }
