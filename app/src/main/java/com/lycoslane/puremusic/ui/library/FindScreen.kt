@@ -1,35 +1,50 @@
 package com.lycoslane.puremusic.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +74,8 @@ enum class FindCategory(val label: String) {
 private data class FindEntry(
     val id: String,
     val title: String,
+    val subtitle: String,
+    val coverPath: String?,
     val tokens: List<String>,
     val tracks: List<TrackEntity>,
     val directTrack: TrackEntity? = null
@@ -100,6 +117,8 @@ private fun buildFindEntries(allTracks: List<TrackEntity>, category: FindCategor
                     FindEntry(
                         id = "artist_$name",
                         title = name,
+                        subtitle = "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"}",
+                        coverPath = tracks.firstNotNullOfOrNull { it.coverPath },
                         tokens = tokenizeFindName(name),
                         tracks = tracks
                     )
@@ -109,20 +128,30 @@ private fun buildFindEntries(allTracks: List<TrackEntity>, category: FindCategor
             allTracks.groupBy { it.album.ifBlank { "Unknown Album" } }
                 .toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 .entries.map { (name, tracks) ->
+                    val sorted = tracks.sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title }))
+                    val artistLabel = resolveAlbumDisplayArtist(sorted)
                     FindEntry(
                         id = "album_$name",
                         title = name,
+                        subtitle = "$artistLabel • ${sorted.size} ${if (sorted.size == 1) "track" else "tracks"}",
+                        coverPath = sorted.firstNotNullOfOrNull { it.coverPath },
                         tokens = tokenizeFindName(name),
-                        tracks = tracks.sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title }))
+                        tracks = sorted
                     )
                 }
         }
         FindCategory.SONG -> {
             allTracks.sortedBy { it.title.lowercase() }
                 .map { track ->
+                    val subtitle = listOfNotNull(
+                        track.artist.takeIf { it.isNotBlank() },
+                        track.album.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ").ifBlank { "Track" }
                     FindEntry(
                         id = "song_${track.id}",
                         title = track.title.ifBlank { "Unknown Track" },
+                        subtitle = subtitle,
+                        coverPath = track.coverPath,
                         tokens = tokenizeFindName(track.title),
                         tracks = listOf(track),
                         directTrack = track
@@ -136,6 +165,8 @@ private fun buildFindEntries(allTracks: List<TrackEntity>, category: FindCategor
                     FindEntry(
                         id = "genre_$name",
                         title = name,
+                        subtitle = "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"}",
+                        coverPath = tracks.firstNotNullOfOrNull { it.coverPath },
                         tokens = tokenizeFindName(name),
                         tracks = tracks
                     )
@@ -143,7 +174,7 @@ private fun buildFindEntries(allTracks: List<TrackEntity>, category: FindCategor
         }
     }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun FindScreen(
     viewModel: PureMusicViewModel,
@@ -151,33 +182,47 @@ fun FindScreen(
     onNavigateNowPlaying: () -> Unit
 ) {
     val allTracks by viewModel.allTracks.collectAsState()
-    var category by remember { mutableStateOf(FindCategory.ARTIST) }
-    var selectedEntry by remember { mutableStateOf<FindEntry?>(null) }
-    var prefix by remember { mutableStateOf("") }
-    var searchQuery by remember { mutableStateOf("") }
+    val findState by viewModel.findUiState.collectAsState()
 
-    LaunchedEffect(reselectSignal) {
-        if (reselectSignal > 0) {
-            when {
-                selectedEntry != null -> selectedEntry = null
-                searchQuery.isNotEmpty() -> searchQuery = ""
-                prefix.isNotEmpty() -> prefix = prefix.dropLast(1)
-            }
-        }
-    }
+    val category = findState.category
+    val prefix = findState.prefix
+    val searchQuery = findState.searchQuery
+    val selectedIds = findState.selectedIds
+    val multiSelectMode = findState.multiSelectMode
 
-    BackHandler(enabled = selectedEntry != null || prefix.isNotEmpty() || searchQuery.isNotEmpty()) {
-        when {
-            selectedEntry != null -> selectedEntry = null
-            searchQuery.isNotEmpty() -> searchQuery = ""
-            prefix.isNotEmpty() -> prefix = prefix.dropLast(1)
-        }
-    }
+    var showPlaylistDialog by remember { mutableStateOf(false) }
 
     var entries by remember { mutableStateOf<List<FindEntry>>(emptyList()) }
     LaunchedEffect(allTracks, category) {
         entries = withContext(Dispatchers.Default) {
             buildFindEntries(allTracks, category)
+        }
+    }
+
+    val selectedEntry = remember(entries, findState.selectedEntryId) {
+        val id = findState.selectedEntryId ?: return@remember null
+        entries.firstOrNull { it.id == id }
+    }
+
+    LaunchedEffect(reselectSignal) {
+        if (reselectSignal > 0) {
+            when {
+                multiSelectMode || selectedIds.isNotEmpty() -> viewModel.clearFindMultiSelect()
+                selectedEntry != null -> viewModel.setFindSelectedEntryId(null)
+                searchQuery.isNotEmpty() -> viewModel.setFindSearchQuery("")
+                prefix.isNotEmpty() -> viewModel.setFindPrefix(prefix.dropLast(1))
+            }
+        }
+    }
+
+    BackHandler(
+        enabled = multiSelectMode || selectedIds.isNotEmpty() || selectedEntry != null || prefix.isNotEmpty() || searchQuery.isNotEmpty()
+    ) {
+        when {
+            multiSelectMode || selectedIds.isNotEmpty() -> viewModel.clearFindMultiSelect()
+            selectedEntry != null -> viewModel.setFindSelectedEntryId(null)
+            searchQuery.isNotEmpty() -> viewModel.setFindSearchQuery("")
+            prefix.isNotEmpty() -> viewModel.setFindPrefix(prefix.dropLast(1))
         }
     }
 
@@ -190,16 +235,27 @@ fun FindScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { selectedEntry = null }) {
+                IconButton(onClick = { viewModel.setFindSelectedEntryId(null) }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text(
-                    text = "${currentDetail.title} (${currentDetail.tracks.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AlbumThumb(currentDetail.coverPath, Modifier.size(36.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${currentDetail.title} (${currentDetail.tracks.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = currentDetail.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             HorizontalDivider()
             if (currentDetail.tracks.isNotEmpty()) {
@@ -223,11 +279,22 @@ fun FindScreen(
     val queryNorm = remember(searchQuery) { normalizeFindPrefix(searchQuery) }
     val activePrefix = if (queryNorm.isNotEmpty()) queryNorm else prefix
 
-    val matchingEntries = remember(entries, activePrefix, searchQuery) {
+    val matchingEntries = remember(entries, activePrefix, searchQuery, queryNorm) {
         val raw = searchQuery.trim()
-        entries.filter { entry ->
+        val filtered = entries.filter { entry ->
             entry.tokens.any { it.startsWith(activePrefix) } ||
                 (raw.isNotEmpty() && entry.title.contains(raw, ignoreCase = true))
+        }
+        if (raw.isEmpty()) {
+            filtered
+        } else {
+            filtered.sortedWith(
+                compareBy<FindEntry>(
+                    { !it.title.startsWith(raw, ignoreCase = true) },
+                    { entry -> entry.tokens.none { it.startsWith(queryNorm) } },
+                    { it.title.lowercase() }
+                )
+            )
         }
     }
 
@@ -268,15 +335,40 @@ fun FindScreen(
         exact to groups.entries.map { it.key to it.value.toList() }
     }
 
+    val (exactMatches, buckets) = letterBuckets
+
+    // Show the full scrollable list with covers & multi-select when:
+    // - user typed 2+ search characters (e.g. "kontor"), OR
+    // - few enough results remain (<= 35), OR
+    // - only 1-2 prefix buckets remain (no meaningful letter filtering left)
+    val showDirectList = remember(matchingEntries.size, buckets.size, searchQuery) {
+        matchingEntries.size <= 35 ||
+            searchQuery.trim().length >= 2 ||
+            buckets.size <= 1 ||
+            (buckets.size <= 2 && matchingEntries.size <= 60)
+    }
+
+    val selectedTracks = remember(matchingEntries, entries, selectedIds) {
+        if (selectedIds.isEmpty()) emptyList()
+        else {
+            val ordered = (matchingEntries + entries).distinctBy { it.id }
+            ordered.filter { it.id in selectedIds }.flatMap { it.tracks }
+        }
+    }
+
     val onEntryClick: (FindEntry) -> Unit = { entry ->
-        val direct = entry.directTrack
-        if (direct != null) {
-            val songPool = matchingEntries.mapNotNull { it.directTrack }
-            val idx = songPool.indexOfFirst { it.id == direct.id }.coerceAtLeast(0)
-            viewModel.playerController.playQueue(songPool.ifEmpty { listOf(direct) }, idx)
-            onNavigateNowPlaying()
+        if (multiSelectMode || selectedIds.isNotEmpty()) {
+            viewModel.toggleFindMultiSelect(entry.id)
         } else {
-            selectedEntry = entry
+            val direct = entry.directTrack
+            if (direct != null) {
+                val songPool = matchingEntries.mapNotNull { it.directTrack }
+                val idx = songPool.indexOfFirst { it.id == direct.id }.coerceAtLeast(0)
+                viewModel.playerController.playQueue(songPool.ifEmpty { listOf(direct) }, idx)
+                onNavigateNowPlaying()
+            } else {
+                viewModel.setFindSelectedEntryId(entry.id)
+            }
         }
     }
 
@@ -289,10 +381,7 @@ fun FindScreen(
             FindCategory.entries.forEachIndexed { idx, entry ->
                 SegmentedButton(
                     selected = category == entry,
-                    onClick = {
-                        category = entry
-                        selectedEntry = null
-                    },
+                    onClick = { viewModel.setFindCategory(entry) },
                     shape = SegmentedButtonDefaults.itemShape(index = idx, count = FindCategory.entries.size)
                 ) {
                     Text(entry.label, maxLines = 1)
@@ -300,27 +389,54 @@ fun FindScreen(
             }
         }
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search ${category.label.lowercase()}s...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty() || prefix.isNotEmpty()) {
-                    IconButton(onClick = {
-                        searchQuery = ""
-                        prefix = ""
-                    }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-        )
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { viewModel.setFindSearchQuery(it) },
+                placeholder = { Text("Search ${category.label.lowercase()}s...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty() || prefix.isNotEmpty()) {
+                        IconButton(onClick = {
+                            viewModel.setFindSearchQuery("")
+                            viewModel.setFindPrefix("")
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            )
+            if (showDirectList && matchingEntries.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        if (multiSelectMode || selectedIds.isNotEmpty()) {
+                            viewModel.clearFindMultiSelect()
+                        } else {
+                            viewModel.setFindMultiSelectMode(true)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Checklist,
+                        contentDescription = "Multi-select",
+                        tint = if (multiSelectMode || selectedIds.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
 
         if (activePrefix.isNotEmpty()) {
             Row(
@@ -339,8 +455,8 @@ fun FindScreen(
                         label = "All",
                         selected = false,
                         onClick = {
-                            prefix = ""
-                            searchQuery = ""
+                            viewModel.setFindPrefix("")
+                            viewModel.setFindSearchQuery("")
                         }
                     )
                     activePrefix.forEachIndexed { idx, ch ->
@@ -350,8 +466,8 @@ fun FindScreen(
                             label = ch.uppercase(),
                             selected = isLast,
                             onClick = {
-                                prefix = stepPrefix
-                                searchQuery = ""
+                                viewModel.setFindPrefix(stepPrefix)
+                                viewModel.setFindSearchQuery("")
                             }
                         )
                     }
@@ -364,7 +480,7 @@ fun FindScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { prefix = prefix.dropLast(1) }
+                            .clickable { viewModel.setFindPrefix(prefix.dropLast(1)) }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -373,17 +489,18 @@ fun FindScreen(
 
         HorizontalDivider()
 
-        val (exactMatches, buckets) = letterBuckets
         val maxExamples = when {
-            buckets.size <= 1 || matchingEntries.size <= 12 -> Int.MAX_VALUE
-            buckets.size == 2 -> 10
-            buckets.size <= 4 -> 6
-            else -> 3
+            buckets.size <= 1 || matchingEntries.size <= 16 -> Int.MAX_VALUE
+            buckets.size == 2 -> 18
+            buckets.size <= 4 -> 12
+            else -> 8
         }
 
         if (matchingEntries.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -392,8 +509,66 @@ fun FindScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        } else if (showDirectList) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                item(key = "direct_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${matchingEntries.size} ${if (matchingEntries.size == 1) category.label.lowercase() else "${category.label.lowercase()}s"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (multiSelectMode || selectedIds.isNotEmpty()) {
+                            TextButton(onClick = {
+                                val allIds = matchingEntries.map { it.id }
+                                val allSelected = allIds.all { it in selectedIds }
+                                if (allSelected) {
+                                    viewModel.clearFindMultiSelect()
+                                } else {
+                                    viewModel.selectAllFindEntries(allIds)
+                                }
+                            }) {
+                                val allSelected = matchingEntries.all { it.id in selectedIds }
+                                Text(if (allSelected) "Deselect all" else "Select all")
+                            }
+                        } else {
+                            Text(
+                                text = "Hold to select",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
+                items(matchingEntries, key = { it.id }) { entry ->
+                    val isSelected = entry.id in selectedIds
+                    FindDirectEntryRow(
+                        entry = entry,
+                        showCheckbox = multiSelectMode || selectedIds.isNotEmpty(),
+                        selected = isSelected,
+                        onClick = { onEntryClick(entry) },
+                        onLongClick = { viewModel.toggleFindMultiSelect(entry.id) }
+                    )
+                    HorizontalDivider()
+                }
+            }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 if (exactMatches.isNotEmpty()) {
                     item(key = "exact_matches") {
                         FlowRow(
@@ -407,8 +582,10 @@ fun FindScreen(
                             exactMatches.forEach { entry ->
                                 FindNameChip(
                                     name = entry.title,
-                                    highlighted = true,
-                                    onClick = { onEntryClick(entry) }
+                                    highlighted = entry.id in selectedIds || true,
+                                    selected = entry.id in selectedIds,
+                                    onClick = { onEntryClick(entry) },
+                                    onLongClick = { viewModel.toggleFindMultiSelect(entry.id) }
                                 )
                             }
                         }
@@ -431,8 +608,8 @@ fun FindScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.secondaryContainer)
                                 .clickable(enabled = canDrillDown) {
-                                    prefix = activePrefix + letter.lowercaseChar()
-                                    searchQuery = ""
+                                    viewModel.setFindPrefix(activePrefix + letter.lowercaseChar())
+                                    viewModel.setFindSearchQuery("")
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -450,10 +627,13 @@ fun FindScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             itemsInBucket.take(maxExamples).forEach { entry ->
+                                val isSel = entry.id in selectedIds
                                 FindNameChip(
                                     name = entry.title,
-                                    highlighted = false,
-                                    onClick = { onEntryClick(entry) }
+                                    highlighted = isSel,
+                                    selected = isSel,
+                                    onClick = { onEntryClick(entry) },
+                                    onLongClick = { viewModel.toggleFindMultiSelect(entry.id) }
                                 )
                             }
                             if (itemsInBucket.size > maxExamples && canDrillDown) {
@@ -465,8 +645,8 @@ fun FindScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable {
-                                            prefix = activePrefix + letter.lowercaseChar()
-                                            searchQuery = ""
+                                            viewModel.setFindPrefix(activePrefix + letter.lowercaseChar())
+                                            viewModel.setFindSearchQuery("")
                                         }
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
@@ -477,7 +657,224 @@ fun FindScreen(
                 }
             }
         }
+
+        if (multiSelectMode || selectedIds.isNotEmpty()) {
+            Surface(tonalElevation = 4.dp, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${selectedIds.size} selected (${selectedTracks.size} ${if (selectedTracks.size == 1) "track" else "tracks"})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (matchingEntries.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    viewModel.selectAllFindEntries(matchingEntries.map { it.id })
+                                }) {
+                                    Text("All")
+                                }
+                            }
+                            TextButton(onClick = { viewModel.clearFindMultiSelect() }) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.appendTracksToQueue(selectedTracks)
+                                viewModel.clearFindMultiSelect()
+                            },
+                            enabled = selectedTracks.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("+ Queue")
+                        }
+                        OutlinedButton(
+                            onClick = { showPlaylistDialog = true },
+                            enabled = selectedTracks.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("+ Playlist")
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    if (showPlaylistDialog && selectedTracks.isNotEmpty()) {
+        FindAddToPlaylistDialog(
+            tracks = selectedTracks,
+            defaultNewName = searchQuery.trim(),
+            viewModel = viewModel,
+            onDismiss = { showPlaylistDialog = false },
+            onCompleted = {
+                showPlaylistDialog = false
+                viewModel.clearFindMultiSelect()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FindDirectEntryRow(
+    entry: FindEntry,
+    showCheckbox: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                else MaterialTheme.colorScheme.surface
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showCheckbox) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = if (selected) "Selected" else "Not selected",
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        AlbumThumb(entry.coverPath, Modifier.size(44.dp))
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = entry.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FindAddToPlaylistDialog(
+    tracks: List<TrackEntity>,
+    defaultNewName: String,
+    viewModel: PureMusicViewModel,
+    onDismiss: () -> Unit,
+    onCompleted: () -> Unit
+) {
+    val existingPlaylists by viewModel.savedPlaylistsWithCount.collectAsState()
+    var newName by remember { mutableStateOf(defaultNewName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add ${tracks.size} tracks to playlist") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("New playlist name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        viewModel.saveTracksAsNewPlaylist(newName.trim().ifBlank { "New Playlist" }, tracks)
+                        onCompleted()
+                    },
+                    enabled = newName.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Create new playlist")
+                }
+
+                if (existingPlaylists.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Or add to existing playlist:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                    ) {
+                        items(existingPlaylists, key = { it.id }) { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        viewModel.appendTracksToPlaylist(pl.id, pl.name, tracks)
+                                        onCompleted()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${pl.trackCount} tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -499,33 +896,36 @@ private fun FindBreadcrumbChip(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FindNameChip(
     name: String,
     highlighted: Boolean,
-    onClick: () -> Unit
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .clip(shape)
             .background(
-                if (highlighted) MaterialTheme.colorScheme.primaryContainer
+                if (highlighted || selected) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surface
             )
             .border(
-                width = 1.dp,
-                color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (highlighted || selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Text(
             text = name,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
-            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            color = if (highlighted || selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

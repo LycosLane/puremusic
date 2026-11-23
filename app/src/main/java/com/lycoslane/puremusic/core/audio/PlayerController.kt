@@ -316,11 +316,16 @@ class PlayerController(
         startTrackInternal(track = track, index = currentIdx, isMoodMixTrack = true, autoPlay = true)
     }
 
-    fun appendToQueue(tracks: List<TrackEntity>) {
+    fun appendToQueue(tracks: List<TrackEntity>, loopMode: LoopMode? = null) {
         if (tracks.isEmpty()) return
         val wasEmpty = _state.value.queueItems.isEmpty()
         val wrapped = QueueOperations.wrapTracks(tracks)
-        _state.update { it.copy(queueItems = it.queueItems + wrapped) }
+        _state.update {
+            it.copy(
+                queueItems = it.queueItems + wrapped,
+                loopMode = loopMode ?: it.loopMode
+            )
+        }
         if (wasEmpty) {
             _state.update { it.copy(sessionHistory = emptyList(), sessionStartedAtMs = System.currentTimeMillis()) }
             startTrackAt(0)

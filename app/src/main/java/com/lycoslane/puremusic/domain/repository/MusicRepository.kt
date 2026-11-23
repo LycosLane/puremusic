@@ -87,6 +87,24 @@ class MusicRepository(
         dao.replacePlaylistTracks(playlistId, refs)
     }
 
+    suspend fun appendTracksToPlaylist(playlistId: Long, tracks: List<TrackEntity>): Int = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext 0
+        val existing = dao.getTracksForPlaylist(playlistId)
+        val existingIds = existing.mapTo(HashSet()) { it.id }
+        val toAdd = tracks.filter { existingIds.add(it.id) }
+        if (toAdd.isEmpty()) return@withContext 0
+        val combined = existing + toAdd
+        val refs = combined.mapIndexed { idx, track ->
+            com.lycoslane.puremusic.core.database.PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackId = track.id,
+                position = idx
+            )
+        }
+        dao.replacePlaylistTracks(playlistId, refs)
+        toAdd.size
+    }
+
     suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
         dao.deletePlaylistById(playlistId)
     }

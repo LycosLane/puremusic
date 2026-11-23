@@ -2,6 +2,7 @@ package com.lycoslane.puremusic.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.MoodMixConfig
 import com.lycoslane.puremusic.core.audio.MoodMixEngine
 import com.lycoslane.puremusic.core.audio.PlayerController
@@ -17,6 +18,7 @@ import com.lycoslane.puremusic.core.preferences.FolderDisplayMode
 import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.domain.repository.MusicRepository
+import com.lycoslane.puremusic.ui.library.FindCategory
 import com.lycoslane.puremusic.ui.theme.PureAccent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,9 +27,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class ArtistRole { ARTIST, ALBUM_ARTIST, COMPOSER }
+
+data class FindUiState(
+    val category: FindCategory = FindCategory.ARTIST,
+    val prefix: String = "",
+    val searchQuery: String = "",
+    val selectedEntryId: String? = null,
+    val selectedIds: Set<String> = emptySet(),
+    val multiSelectMode: Boolean = false
+)
 
 class PureMusicViewModel(
     private val repository: MusicRepository,
@@ -63,6 +75,9 @@ class PureMusicViewModel(
 
     private val _artistRole = MutableStateFlow(ArtistRole.ARTIST)
     val artistRole: StateFlow<ArtistRole> = _artistRole.asStateFlow()
+
+    private val _findUiState = MutableStateFlow(FindUiState())
+    val findUiState: StateFlow<FindUiState> = _findUiState.asStateFlow()
 
     private val _similarCriteria = MutableStateFlow(SimilarSongsCriteria())
     val similarCriteria: StateFlow<SimilarSongsCriteria> = _similarCriteria.asStateFlow()
@@ -320,6 +335,72 @@ class PureMusicViewModel(
             repository.overwritePlaylist(playlistId, tracks)
             _statusMessage.value = "Updated '$name' (${tracks.size} tracks)"
         }
+    }
+
+    fun appendTracksToQueue(tracks: List<TrackEntity>, loopMode: LoopMode? = null) {
+        if (tracks.isEmpty()) return
+        playerController.appendToQueue(tracks, loopMode = loopMode)
+        _statusMessage.value = "Added ${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} to queue"
+    }
+
+    fun appendTracksToPlaylist(playlistId: Long, playlistName: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val added = repository.appendTracksToPlaylist(playlistId, tracks)
+            _statusMessage.value = if (added > 0) {
+                "Added $added ${if (added == 1) "track" else "tracks"} to '$playlistName'"
+            } else {
+                "All selected tracks are already in '$playlistName'"
+            }
+        }
+    }
+
+    fun setFindCategory(category: FindCategory) {
+        _findUiState.update {
+            if (it.category == category) it
+            else it.copy(category = category, selectedEntryId = null, selectedIds = emptySet(), multiSelectMode = false)
+        }
+    }
+
+    fun setFindPrefix(prefix: String) {
+        _findUiState.update { it.copy(prefix = prefix, selectedIds = emptySet()) }
+    }
+
+    fun setFindSearchQuery(query: String) {
+        _findUiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setFindSelectedEntryId(entryId: String?) {
+        _findUiState.update { it.copy(selectedEntryId = entryId) }
+    }
+
+    fun setFindMultiSelectMode(enabled: Boolean) {
+        _findUiState.update {
+            it.copy(
+                multiSelectMode = enabled,
+                selectedIds = if (enabled) it.selectedIds else emptySet()
+            )
+        }
+    }
+
+    fun toggleFindMultiSelect(entryId: String) {
+        _findUiState.update { state ->
+            val next = if (entryId in state.selectedIds) state.selectedIds - entryId else state.selectedIds + entryId
+            state.copy(
+                selectedIds = next,
+                multiSelectMode = next.isNotEmpty() || state.multiSelectMode
+            )
+        }
+    }
+
+    fun selectAllFindEntries(entryIds: Collection<String>) {
+        _findUiState.update {
+            it.copy(selectedIds = it.selectedIds + entryIds, multiSelectMode = true)
+        }
+    }
+
+    fun clearFindMultiSelect() {
+        _findUiState.update { it.copy(selectedIds = emptySet(), multiSelectMode = false) }
     }
 
     fun deletePlaylist(playlistId: Long) {

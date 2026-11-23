@@ -60,49 +60,27 @@ fun PlaylistActionBar(
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Button(
             onClick = {
-                viewModel.playerController.playQueue(
-                    tracks = tracks,
-                    startIndex = 0,
-                    shuffleQueue = false,
-                    sourcePlaylistId = sourcePlaylistId,
-                    sourcePlaylistName = sourcePlaylistName
-                )
-                onNavigateNowPlaying()
+                viewModel.appendTracksToQueue(tracks)
             },
             modifier = Modifier.weight(1f)
         ) {
-            Text("Queue", maxLines = 1)
+            Text("+ Queue", maxLines = 1)
         }
         OutlinedButton(
             onClick = {
-                viewModel.playerController.playQueue(
-                    tracks = tracks,
-                    startIndex = 0,
-                    shuffleQueue = false,
-                    loopMode = LoopMode.ALL,
-                    sourcePlaylistId = sourcePlaylistId,
-                    sourcePlaylistName = sourcePlaylistName
-                )
-                onNavigateNowPlaying()
+                viewModel.appendTracksToQueue(tracks, loopMode = LoopMode.ALL)
             },
             modifier = Modifier.weight(1.25f)
         ) {
-            Text("Queue & Repeat", maxLines = 1)
+            Text("+ Repeat", maxLines = 1)
         }
         OutlinedButton(
             onClick = {
-                viewModel.playerController.playQueue(
-                    tracks = tracks,
-                    startIndex = 0,
-                    shuffleQueue = true,
-                    sourcePlaylistId = sourcePlaylistId,
-                    sourcePlaylistName = sourcePlaylistName
-                )
-                onNavigateNowPlaying()
+                viewModel.appendTracksToQueue(tracks.shuffled())
             },
             modifier = Modifier.weight(1.25f)
         ) {
-            Text("Queue & Shuffle", maxLines = 1)
+            Text("+ Shuffle", maxLines = 1)
         }
     }
 }

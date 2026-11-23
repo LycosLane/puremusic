@@ -228,7 +228,7 @@ fun AlbumsScreen(
     }
 }
 
-private fun resolveAlbumDisplayArtist(tracks: List<TrackEntity>): String {
+internal fun resolveAlbumDisplayArtist(tracks: List<TrackEntity>): String {
     if (tracks.isEmpty()) return "Unknown Artist"
     val distinctArtists = tracks.map { it.albumArtist.ifBlank { it.artist }.trim() }
         .filter { it.isNotBlank() }
