@@ -31,6 +31,23 @@
 * **Online Metadata Diff & Direct MP3 Tag Writing:** Search online metadata, compare field-by-field, and write approved tags and cover art directly back into `.mp3` ID3v2.3 tags while preserving untouched frames.
 * **Pure Suite Standards:** Light/Dark themes with 6 accents (default **Violet**), English default UI with built-in German (`de`) switch, and JSON backup/restore.
 
+---
+
+## Installation
+
+### Option 1: Direct APK Download
+Download and install the latest signed APK from the [**GitHub Releases**](https://github.com/LycosLane/puremusic/releases) page.
+
+### Option 2: Automatic Updates with Obtainium
+[Obtainium](https://github.com/ImranR98/Obtainium/releases) lets you install and update Android apps directly from GitHub Releases with one tap:
+
+1. Install Obtainium from its [GitHub Releases](https://github.com/ImranR98/Obtainium/releases) page (Obtainium can also track and update itself automatically).
+2. Open Obtainium, tap **Add App**, and paste this repository URL:
+   `https://github.com/LycosLane/puremusic`
+3. Tap **Add**, then **Install**. Future releases will appear automatically with a 1-tap **Update** button.
+
+---
+
 ## License
 
 MIT License © 2026 LycosLane
