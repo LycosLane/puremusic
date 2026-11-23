@@ -2,11 +2,16 @@ package com.lycoslane.puremusic.domain.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.lycoslane.puremusic.core.database.PureMusicDao
 import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.core.database.TrackLyricsEntity
 import com.lycoslane.puremusic.core.local.DirectTagWriter
 import com.lycoslane.puremusic.core.local.HighSpeedMusicScanner
+import com.lycoslane.puremusic.core.local.LocalLyricsReader
 import com.lycoslane.puremusic.core.local.TagMetadataReader
+import com.lycoslane.puremusic.core.lyrics.LrcParser
+import com.lycoslane.puremusic.core.network.LrclibClient
 import com.lycoslane.puremusic.core.network.OnlineMetadataClient
 import com.lycoslane.puremusic.core.network.OnlineTrackCandidate
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +22,8 @@ import java.io.File
 class MusicRepository(
     private val context: Context,
     val dao: PureMusicDao,
-    private val onlineClient: OnlineMetadataClient = OnlineMetadataClient()
+    private val onlineClient: OnlineMetadataClient = OnlineMetadataClient(),
+    private val lrclibClient: LrclibClient = LrclibClient()
 ) {
     fun observeAllTracks(): Flow<List<TrackEntity>> = dao.observeAllTracks()
 
@@ -268,5 +274,135 @@ class MusicRepository(
         }
         dao.updateTrack(finalTrack)
         result
+    }
+
+    fun observeLyricsForTrack(trackId: Long): Flow<TrackLyricsEntity?> =
+        dao.observeLyricsForTrack(trackId)
+
+    fun observeAllSavedLyrics(): Flow<List<TrackLyricsEntity>> =
+        dao.observeAllSavedLyrics()
+
+    suspend fun loadLocalLyricsIfMissing(track: TrackEntity, treeUris: Set<String>): Boolean =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getLyricsForTrackOnce(track.id)
+            if (existing != null && (existing.syncedLrc.isNotBlank() || existing.plainText.isNotBlank())) {
+                return@withContext true
+            }
+            val local = LocalLyricsReader.readOfflineLyrics(context, track, treeUris)
+                ?: return@withContext false
+            dao.upsertLyrics(
+                TrackLyricsEntity(
+                    trackId = track.id,
+                    syncedLrc = local.syncedLrc,
+                    plainText = local.plainText,
+                    offsetMs = existing?.offsetMs ?: 0L,
+                    source = local.source,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            true
+        }
+
+    suspend fun fetchLyricsOnlineAndSave(track: TrackEntity): Boolean =
+        withContext(Dispatchers.IO) {
+            val remote = lrclibClient.findLyrics(track) ?: return@withContext false
+            val existingOffset = dao.getLyricsForTrackOnce(track.id)?.offsetMs ?: 0L
+            val plain = remote.plainLyrics.ifBlank {
+                LrcParser.stripTimestampsToPlainText(remote.syncedLyrics)
+            }
+            dao.upsertLyrics(
+                TrackLyricsEntity(
+                    trackId = track.id,
+                    syncedLrc = remote.syncedLyrics,
+                    plainText = plain,
+                    offsetMs = existingOffset,
+                    source = "lrclib",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            true
+        }
+
+    suspend fun updateLyricsOffset(trackId: Long, offsetMs: Long) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getLyricsForTrackOnce(trackId) ?: return@withContext
+            dao.updateLyricsOffset(trackId, offsetMs.coerceIn(-30_000L, 30_000L))
+        }
+
+    suspend fun exportLyricsToTree(
+        targetContext: Context,
+        treeUri: Uri,
+        tracksById: Map<Long, TrackEntity>,
+        selectedTrackIds: Set<Long>
+    ): Int = withContext(Dispatchers.IO) {
+        if (selectedTrackIds.isEmpty()) return@withContext 0
+        val resolver = targetContext.contentResolver
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext 0
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        val existingDocs = mutableMapOf<String, Uri>()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+        runCatching {
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                ),
+                null,
+                null,
+                null
+            )?.use { c ->
+                val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idCol >= 0 && nameCol >= 0) {
+                    while (c.moveToNext()) {
+                        val cid = c.getString(idCol) ?: continue
+                        val name = c.getString(nameCol) ?: continue
+                        existingDocs[name.lowercase()] =
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, cid)
+                    }
+                }
+            }
+        }
+
+        val sanitizeRegex = Regex("""[\\/:*?"<>|]""")
+        var exportedCount = 0
+        val allLyrics = dao.observeAllSavedLyricsOnceFallback()
+        for (lyrics in allLyrics) {
+            if (lyrics.trackId !in selectedTrackIds) continue
+            val track = tracksById[lyrics.trackId] ?: continue
+            val content = LrcParser.formatLrcForExport(
+                syncedLrc = lyrics.syncedLrc,
+                plainText = lyrics.plainText,
+                offsetMs = lyrics.offsetMs
+            )
+            if (content.isBlank()) continue
+            val rawBase = if (track.artist.isNotBlank()) "${track.artist} - ${track.title}" else track.title
+            val cleanBase = rawBase.replace(sanitizeRegex, "_").trim().take(120).ifBlank { "track_${track.id}" }
+            val fileName = "$cleanBase.lrc"
+            val targetUri = existingDocs[fileName.lowercase()]
+                ?: runCatching {
+                    DocumentsContract.createDocument(
+                        resolver,
+                        rootDocUri,
+                        "application/octet-stream",
+                        fileName
+                    )
+                }.getOrNull()
+                ?: continue
+
+            val wrote = runCatching {
+                resolver.openOutputStream(targetUri, "wt")?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } != null
+            }.getOrDefault(false)
+            if (wrote) {
+                existingDocs[fileName.lowercase()] = targetUri
+                exportedCount++
+            }
+        }
+        exportedCount
     }
 }

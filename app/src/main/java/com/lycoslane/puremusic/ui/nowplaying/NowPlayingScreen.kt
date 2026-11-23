@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -84,12 +85,13 @@ import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.ShuffleMode
 import com.lycoslane.puremusic.core.database.TrackEntity
 import com.lycoslane.puremusic.ui.components.EqPresetsManagerDialog
+import com.lycoslane.puremusic.ui.components.LyricsSheet
 import com.lycoslane.puremusic.ui.components.rememberCoverBitmap
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import java.io.File
 import kotlin.math.roundToInt
 
-private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, PARTY_MODE, METADATA_DIFF }
+private enum class ActiveSheet { NONE, MOOD_MIX, AUDIO_EQ, PARTY_MODE, METADATA_DIFF, LYRICS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,24 +163,49 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Track Title & Subtitle
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = track?.title ?: "No Track Selected",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = if (track != null) "${track.artist} · ${track.album}" else "Select a folder, album, or track to play",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+        // Track Title & Subtitle + Optional Opt-In Lyrics Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                horizontalAlignment = if (settings.lyricsEnabled && track != null) Alignment.Start else Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = track?.title ?: "No Track Selected",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (settings.lyricsEnabled && track != null) TextAlign.Start else TextAlign.Center
+                )
+                Text(
+                    text = if (track != null) "${track.artist} · ${track.album}" else "Select a folder, album, or track to play",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (settings.lyricsEnabled && track != null) TextAlign.Start else TextAlign.Center
+                )
+            }
+            if (settings.lyricsEnabled && track != null) {
+                FilterChip(
+                    selected = activeSheet == ActiveSheet.LYRICS,
+                    onClick = {
+                        activeSheet = if (activeSheet == ActiveSheet.LYRICS) ActiveSheet.NONE else ActiveSheet.LYRICS
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (activeSheet == ActiveSheet.LYRICS) "Hide Lyrics" else "Lyrics",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
         }
 
         // Seekbar (decoupled scrub state prevents decoder stutter while dragging)
@@ -348,6 +375,23 @@ fun NowPlayingScreen(
                 }
                 ActiveSheet.METADATA_DIFF -> track?.let {
                     MetadataDiffSheet(track = it, viewModel = viewModel, onClose = { activeSheet = ActiveSheet.NONE })
+                }
+                ActiveSheet.LYRICS -> track?.let { currentTrack ->
+                    val lyricsFlow = remember(currentTrack.id) { viewModel.observeLyrics(currentTrack.id) }
+                    val lyrics by lyricsFlow.collectAsState(initial = null)
+                    val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsState()
+                    LyricsSheet(
+                        track = currentTrack,
+                        lyrics = lyrics,
+                        positionMs = state.positionMs,
+                        isFetchingOnline = isFetchingLyrics,
+                        onLoadOffline = { viewModel.loadLocalLyricsIfMissing(currentTrack) },
+                        onFindOnline = { viewModel.fetchLyricsOnline(currentTrack) },
+                        onSeekMs = { targetMs -> viewModel.playerController.seekTo(targetMs) },
+                        onNudgeOffsetMs = { delta -> viewModel.nudgeLyricsOffset(currentTrack.id, delta) },
+                        onResetOffset = { viewModel.resetLyricsOffset(currentTrack.id) },
+                        onClose = { activeSheet = ActiveSheet.NONE }
+                    )
                 }
                 ActiveSheet.NONE -> Unit
             }

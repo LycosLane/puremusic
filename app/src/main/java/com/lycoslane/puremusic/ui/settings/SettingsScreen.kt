@@ -39,6 +39,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,8 +65,23 @@ fun SettingsScreen(
     onLanguageChanged: (String) -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
+    val allTracks by viewModel.allTracks.collectAsState()
+    val savedLyrics by viewModel.allSavedLyrics.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val context = LocalContext.current
+    var showExportLyricsDialog by remember { mutableStateOf(false) }
+    var pendingExportLyricsTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    val lyricsFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null && pendingExportLyricsTrackIds.isNotEmpty()) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            viewModel.exportLyricsToDirectory(context, uri, pendingExportLyricsTrackIds)
+            pendingExportLyricsTrackIds = emptySet()
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -202,6 +220,40 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            // Opt-In Lyrics & Bulk .lrc Export
+            Text("Lyrics (Opt-In)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Show Lyrics on Player",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Reads local .lrc / MP3 tags only. Online search runs only when tapped.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.lyricsEnabled,
+                    onCheckedChange = { viewModel.setLyricsEnabled(it) }
+                )
+            }
+            OutlinedButton(
+                enabled = savedLyrics.isNotEmpty(),
+                onClick = { showExportLyricsDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Export Saved Lyrics to Disk (${savedLyrics.size})")
+            }
+
+            HorizontalDivider()
+
             com.lycoslane.puremusic.ui.components.PartyModeControlsSection(
                 enabled = settings.partyModeEnabled,
                 crossfadeSeconds = settings.partyCrossfadeSeconds,
@@ -275,5 +327,22 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showExportLyricsDialog) {
+        val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
+        val exportableTracks = remember(savedLyrics, tracksById) {
+            savedLyrics.mapNotNull { entry -> tracksById[entry.trackId] }
+                .sortedBy { "${it.artist} ${it.title}".lowercase() }
+        }
+        com.lycoslane.puremusic.ui.components.ExportLyricsDialog(
+            exportableTracks = exportableTracks,
+            onConfirmExport = { chosenIds ->
+                showExportLyricsDialog = false
+                pendingExportLyricsTrackIds = chosenIds
+                lyricsFolderPicker.launch(null)
+            },
+            onDismiss = { showExportLyricsDialog = false }
+        )
     }
 }

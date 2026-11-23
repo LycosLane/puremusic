@@ -108,3 +108,23 @@ data class PlaylistTrackCrossRef(
     val trackId: Long,
     val position: Int
 )
+
+@Entity(
+    tableName = "track_lyrics",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["trackId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ]
+)
+data class TrackLyricsEntity(
+    @PrimaryKey val trackId: Long,
+    val syncedLrc: String = "",
+    val plainText: String = "",
+    val offsetMs: Long = 0L,
+    val source: String = "",
+    val updatedAtMs: Long = 0L
+)

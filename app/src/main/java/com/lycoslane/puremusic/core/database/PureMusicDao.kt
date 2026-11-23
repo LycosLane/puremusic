@@ -109,6 +109,27 @@ interface PureMusicDao {
         deletePlaylistTracks(playlistId)
         insertPlaylistTracks(refs)
     }
+
+    @Query("SELECT * FROM track_lyrics WHERE trackId = :trackId LIMIT 1")
+    fun observeLyricsForTrack(trackId: Long): Flow<TrackLyricsEntity?>
+
+    @Query("SELECT * FROM track_lyrics WHERE trackId = :trackId LIMIT 1")
+    suspend fun getLyricsForTrackOnce(trackId: Long): TrackLyricsEntity?
+
+    @Query("SELECT * FROM track_lyrics WHERE syncedLrc != '' OR plainText != '' ORDER BY updatedAtMs DESC")
+    fun observeAllSavedLyrics(): Flow<List<TrackLyricsEntity>>
+
+    @Query("SELECT * FROM track_lyrics WHERE syncedLrc != '' OR plainText != '' ORDER BY updatedAtMs DESC")
+    suspend fun observeAllSavedLyricsOnceFallback(): List<TrackLyricsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyrics(entry: TrackLyricsEntity)
+
+    @Query("UPDATE track_lyrics SET offsetMs = :offsetMs WHERE trackId = :trackId")
+    suspend fun updateLyricsOffset(trackId: Long, offsetMs: Long)
+
+    @Query("DELETE FROM track_lyrics WHERE trackId = :trackId")
+    suspend fun deleteLyricsForTrack(trackId: Long)
 }
 
 data class PlaylistWithCount(

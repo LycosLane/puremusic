@@ -26,6 +26,7 @@ data class AppSettings(
     val viewMode: ViewMode = ViewMode.GRID,
     val folderDisplayMode: FolderDisplayMode = FolderDisplayMode.NAVIGATE_FOLDERS,
     val showNextUpPreview: Boolean = true,
+    val lyricsEnabled: Boolean = false,
     val uiZoom: Float = 1.0f,
     // Global audio defaults (inherited by Folder/Album/Track unless overridden)
     val defaultSpeed: Float = 1.0f,
@@ -88,6 +89,7 @@ class AppPreferences(context: Context) {
             viewMode = view,
             folderDisplayMode = folderMode,
             showNextUpPreview = prefs.getBoolean("show_next_up_preview", true),
+            lyricsEnabled = prefs.getBoolean("lyrics_enabled", false),
             uiZoom = prefs.getFloat("ui_zoom", 1.0f).coerceIn(0.8f, 1.6f),
             defaultSpeed = prefs.getFloat("default_speed", 1.0f).coerceIn(0.5f, 3.0f),
             defaultPitchSemitones = prefs.getInt("default_pitch", 0).coerceIn(-12, 12),
@@ -128,6 +130,7 @@ class AppPreferences(context: Context) {
             .putString("view_mode", s.viewMode.name)
             .putString("folder_display_mode", s.folderDisplayMode.name)
             .putBoolean("show_next_up_preview", s.showNextUpPreview)
+            .putBoolean("lyrics_enabled", s.lyricsEnabled)
             .putFloat("ui_zoom", s.uiZoom)
             .putFloat("default_speed", s.defaultSpeed)
             .putInt("default_pitch", s.defaultPitchSemitones)

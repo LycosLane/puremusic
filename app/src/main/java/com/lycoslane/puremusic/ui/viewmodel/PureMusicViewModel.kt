@@ -9,6 +9,7 @@ import com.lycoslane.puremusic.core.audio.PlayerState
 import com.lycoslane.puremusic.core.audio.SimilarSongsCriteria
 import com.lycoslane.puremusic.core.audio.SimilarSongsFilter
 import com.lycoslane.puremusic.core.database.TrackEntity
+import com.lycoslane.puremusic.core.database.TrackLyricsEntity
 import com.lycoslane.puremusic.core.network.OnlineTrackCandidate
 import com.lycoslane.puremusic.core.preferences.AppPreferences
 import com.lycoslane.puremusic.core.preferences.AppSettings
@@ -17,6 +18,7 @@ import com.lycoslane.puremusic.core.preferences.ThemeMode
 import com.lycoslane.puremusic.core.preferences.ViewMode
 import com.lycoslane.puremusic.domain.repository.MusicRepository
 import com.lycoslane.puremusic.ui.theme.PureAccent
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,12 @@ class PureMusicViewModel(
     private val _onlineCandidates = MutableStateFlow<List<OnlineTrackCandidate>>(emptyList())
     val onlineCandidates: StateFlow<List<OnlineTrackCandidate>> = _onlineCandidates.asStateFlow()
 
+    private val _isFetchingLyrics = MutableStateFlow(false)
+    val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
+
+    val allSavedLyrics: StateFlow<List<TrackLyricsEntity>> = repository.observeAllSavedLyrics()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -125,6 +133,65 @@ class PureMusicViewModel(
 
     fun setShowNextUpPreview(enabled: Boolean) {
         preferences.update { it.copy(showNextUpPreview = enabled) }
+    }
+
+    fun setLyricsEnabled(enabled: Boolean) {
+        preferences.update { it.copy(lyricsEnabled = enabled) }
+    }
+
+    fun observeLyrics(trackId: Long): Flow<TrackLyricsEntity?> =
+        repository.observeLyricsForTrack(trackId)
+
+    fun loadLocalLyricsIfMissing(track: TrackEntity) {
+        viewModelScope.launch {
+            repository.loadLocalLyricsIfMissing(track, settings.value.musicRootPaths)
+        }
+    }
+
+    fun fetchLyricsOnline(track: TrackEntity) {
+        if (_isFetchingLyrics.value) return
+        viewModelScope.launch {
+            _isFetchingLyrics.value = true
+            val ok = try {
+                repository.fetchLyricsOnlineAndSave(track)
+            } finally {
+                _isFetchingLyrics.value = false
+            }
+            _statusMessage.value = if (ok) {
+                "Lyrics saved for ${track.title}"
+            } else {
+                "No online lyrics found for ${track.title}"
+            }
+        }
+    }
+
+    fun nudgeLyricsOffset(trackId: Long, deltaMs: Long) {
+        viewModelScope.launch {
+            val cur = repository.dao.getLyricsForTrackOnce(trackId) ?: return@launch
+            repository.updateLyricsOffset(trackId, cur.offsetMs + deltaMs)
+        }
+    }
+
+    fun resetLyricsOffset(trackId: Long) {
+        viewModelScope.launch {
+            repository.updateLyricsOffset(trackId, 0L)
+        }
+    }
+
+    fun exportLyricsToDirectory(
+        context: android.content.Context,
+        treeUri: android.net.Uri,
+        selectedTrackIds: Set<Long>
+    ) {
+        viewModelScope.launch {
+            val tracksMap = allTracks.value.associateBy { it.id }
+            val count = repository.exportLyricsToTree(context, treeUri, tracksMap, selectedTrackIds)
+            _statusMessage.value = if (count > 0) {
+                "Exported $count .lrc file(s)"
+            } else {
+                "No .lrc files were exported"
+            }
+        }
     }
 
     suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> =
