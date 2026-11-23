@@ -57,6 +57,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_UPDATE_AUDIO_GUARD = "com.lycoslane.puremusic.ACTION_UPDATE_AUDIO_GUARD"
         const val ACTION_CROSSFADE_NEXT = "com.lycoslane.puremusic.ACTION_CROSSFADE_NEXT"
         const val ACTION_CANCEL_CROSSFADE = "com.lycoslane.puremusic.ACTION_CANCEL_CROSSFADE"
+        const val ACTION_RESET_AUDIO_ENGINE = "com.lycoslane.puremusic.ACTION_RESET_AUDIO_ENGINE"
 
         const val EXTRA_EQ_ENABLED = "eq_enabled"
         const val EXTRA_EQ_BANDS = "eq_bands"
@@ -85,6 +86,7 @@ class PlaybackService : MediaSessionService() {
         val CMD_UPDATE_AUDIO_GUARD = SessionCommand(ACTION_UPDATE_AUDIO_GUARD, Bundle.EMPTY)
         val CMD_CROSSFADE_NEXT = SessionCommand(ACTION_CROSSFADE_NEXT, Bundle.EMPTY)
         val CMD_CANCEL_CROSSFADE = SessionCommand(ACTION_CANCEL_CROSSFADE, Bundle.EMPTY)
+        val CMD_RESET_AUDIO_ENGINE = SessionCommand(ACTION_RESET_AUDIO_ENGINE, Bundle.EMPTY)
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -148,6 +150,7 @@ class PlaybackService : MediaSessionService() {
                             .add(CMD_UPDATE_AUDIO_GUARD)
                             .add(CMD_CROSSFADE_NEXT)
                             .add(CMD_CANCEL_CROSSFADE)
+                            .add(CMD_RESET_AUDIO_ENGINE)
                             .build()
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                             .setAvailableSessionCommands(sessionCommands)
@@ -217,6 +220,10 @@ class PlaybackService : MediaSessionService() {
                         }
                         ACTION_CANCEL_CROSSFADE -> {
                             cancelActiveCrossfade()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_RESET_AUDIO_ENGINE -> {
+                            resetAudioEngine()
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -377,6 +384,37 @@ class PlaybackService : MediaSessionService() {
         }
         activeDeck.volume = 1f
         activeDeck.setAudioAttributes(musicAudioAttributes, true)
+    }
+
+    private fun resetAudioEngine() {
+        cancelActiveCrossfade()
+        eqManager.release()
+        val oldDeck = activeDeck
+        val item = oldDeck.currentMediaItem
+        val pos = oldDeck.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = oldDeck.playWhenReady
+
+        val newDeck = createDeck(handleAudioFocus = true)
+        activeDeck = newDeck
+        mediaSession?.player = wrapDeck(newDeck)
+
+        deckProcessors.remove(oldDeck)
+        oldDeck.release()
+        standbyDeck?.let { standby ->
+            deckProcessors.remove(standby)
+            standby.release()
+            standbyDeck = null
+        }
+
+        newDeck.playbackParameters = PlaybackParameters.DEFAULT
+        if (item != null) {
+            newDeck.setMediaItem(item, pos)
+            newDeck.prepare()
+            newDeck.playWhenReady = wasPlaying
+        }
+        if (eqEnabled && newDeck.audioSessionId > 0) {
+            eqManager.attachToSession(newDeck.audioSessionId, true, eqBandsMb)
+        }
     }
 
     private fun startCrossfadeToNext(args: Bundle) {

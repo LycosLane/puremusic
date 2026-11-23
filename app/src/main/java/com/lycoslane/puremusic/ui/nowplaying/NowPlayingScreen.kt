@@ -1024,19 +1024,51 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
             )
         }
 
-        // Pitch & Speed
-        Text("Pitch (Sing-Along): ${state.pitchSemitones} ST", style = MaterialTheme.typography.labelMedium)
+        // Pitch & Speed (apply onValueChangeFinished to avoid flooding SonicAudioProcessor mid-drag)
+        var dragPitch by remember(state.pitchSemitones) { mutableStateOf(state.pitchSemitones.toFloat()) }
+        var dragSpeed by remember(state.speed) { mutableStateOf(state.speed) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Pitch (Sing-Along): ${dragPitch.roundToInt()} ST", style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.pitchSemitones != 0 || state.speed != 1.0f) {
+                    TextButton(onClick = {
+                        dragPitch = 0f
+                        dragSpeed = 1.0f
+                        viewModel.playerController.setSpeedAndPitch(1.0f, 0)
+                    }) {
+                        Text("Reset")
+                    }
+                }
+                TextButton(onClick = {
+                    dragPitch = 0f
+                    dragSpeed = 1.0f
+                    viewModel.playerController.resetAudioEngine()
+                }) {
+                    Text("Reset Audio")
+                }
+            }
+        }
         Slider(
-            value = state.pitchSemitones.toFloat(),
-            onValueChange = { viewModel.playerController.setSpeedAndPitch(state.speed, it.roundToInt()) },
+            value = dragPitch,
+            onValueChange = { dragPitch = it },
+            onValueChangeFinished = {
+                viewModel.playerController.setSpeedAndPitch(dragSpeed, dragPitch.roundToInt())
+            },
             valueRange = -12f..12f,
             steps = 23
         )
 
-        Text("Playback Speed: ${"%.2f".format(state.speed)}x", style = MaterialTheme.typography.labelMedium)
+        Text("Playback Speed: ${"%.2f".format(dragSpeed)}x", style = MaterialTheme.typography.labelMedium)
         Slider(
-            value = state.speed,
-            onValueChange = { viewModel.playerController.setSpeedAndPitch(it, state.pitchSemitones) },
+            value = dragSpeed,
+            onValueChange = { dragSpeed = it },
+            onValueChangeFinished = {
+                viewModel.playerController.setSpeedAndPitch(dragSpeed, dragPitch.roundToInt())
+            },
             valueRange = 0.5f..2.0f
         )
 

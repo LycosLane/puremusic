@@ -908,6 +908,11 @@ class PlayerController(
         applyPlaybackParameters()
     }
 
+    fun resetAudioEngine() {
+        _state.update { it.copy(speed = 1.0f, pitchSemitones = 0) }
+        mediaController?.sendCustomCommand(PlaybackService.CMD_RESET_AUDIO_ENGINE, Bundle.EMPTY)
+    }
+
     private fun applyPlaybackParameters() {
         val controller = mediaController ?: return
         val s = _state.value
