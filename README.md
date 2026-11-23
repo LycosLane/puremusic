@@ -1,35 +1,67 @@
+<div align="center">
+
+<img src="assets/icons/puremusic.svg" alt="PureMusic" width="140"/>
+
 # PureMusic
 
-[![Platform: Android](https://img.shields.io/badge/Platform-Android%2010%2B-0078D6.svg)](https://github.com/LycosLane/puremusic)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-brightgreen.svg)]()
-[![No Ads](https://img.shields.io/badge/Ads-None-success.svg)]()
+[![Android](https://img.shields.io/badge/Android-10%2B-34A853?style=flat-square&logo=android&logoColor=white)](https://github.com/LycosLane/puremusic)
+[![Release](https://img.shields.io/github/v/release/LycosLane/puremusic?style=flat-square&logo=github&color=673AB7&logoColor=white)](https://github.com/LycosLane/puremusic/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/LycosLane/puremusic/total?style=flat-square&color=00ACC1&logoColor=white)](https://github.com/LycosLane/puremusic/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-4285F4?style=flat-square)](LICENSE)
+
+### [Download APK](https://github.com/LycosLane/puremusic/releases/latest) | [All Releases](https://github.com/LycosLane/puremusic/releases) | [Release Notes](RELEASE_NOTES.md)
+
+</div>
 
 > **A clean, privacy-first, open-source music player and personal mood mix engine for Android.**  
 > High-speed Scoped SAF library scanning, background Media3 playback, offline Personal Mood Mix, 5-band Equalizer, non-destructive trim/fade, and direct MP3 ID3v2.3 tag writing. No account, no ads, and zero tracking.
 
 ---
 
-## Key Features
+## Features
 
-### Navigation & Library Views
-* **Now Playing & Persistent Mini-Player:** Always-accessible transport controls (Previous, Play/Pause, Next) across all tabs and views.
-* **Full-Screen Queue Management:** Dedicated Queue screen with visible upcoming track shuffling, manual reordering, **Repeat X** (`Off / 5 / 10 / 20`) with visual loop-window highlighting, and **Repeat All** (appends finished songs to the end of the queue without removing entries).
-* **Save Queue as New Playlist:** Compact save workflow with scope selection (all in queue, current & upcoming, next X upcoming, current session, played today, last X played), tap-to-prefill from existing playlists, and overwrite protection.
-* **Explorer-Style Folder Browser:** Hierarchical layer-by-layer folder navigation with breadcrumbs and recursive folder playback, plus an optional flat all-subfolders view in Settings.
-* **Artists, Albums & Lists:** Switch Artists between **Artist**, **Album Artist**, and **Composer** in a clean list view, toggle Grid/List thumbnails on Albums, and manage **My Playlists** alongside dedicated detail pages for **Smart Playlists** (*Top 12M*, *Recently Added*, *Forgotten Favorites*) and the **Similar Songs Generator**.
-* **Privacy-First Scoped File Access:** Fast bulk `DocumentsContract` cursor scanning with delta fingerprinting and zero broad storage permissions.
+| **Mood Mix & Party Mode** | **Queue & Library** |
+| :--- | :--- |
+| **Personal Mood Mix:** Similar to Surprise Me slider, 10-20 song energy flow (Ramp Up / Steady / Cool Down), Stay in Era. | **Now Playing & Mini-Player:** Always-on Previous, Play/Pause, and Next controls across every view. |
+| **Party Mode DJ Crossfade:** Smooth 2-15s overlap transitions with optional soft BPM matching and mid-fade rewind. | **Full-Screen Queue:** Repeat X (`Off / 5 / 10 / 20`) loop window, Repeat All, upcoming shuffle, Edit-Mode group drag-and-drop, and batch edit. |
+| **Smart Playlists:** Auto-generated *Top 12M*, *Recently Added*, and *Forgotten Favorites*. | **Save Queue as Playlist:** 6 scopes (queue, next X, session, played today, last X), prefill, overwrite guard. |
+| **Smart Mix Builder:** Filter tracks quickly by related genres, BPM tolerance, and year/era. | **Fast Browsing:** Adaptive `0-9 / A-Z` Find grid, layered SAF Folders (plus flat toggle), Artist / Album Artist / Composer, Album Grid/List. |
 
-### Personal Mood Mix & Smart Filters
-* **Personal Mood Mix (Auto-Continue):** Offline recommendation engine with a **Familiar <-> Surprise Me** slider (powered by `PlayHistory`, skip count, genre clusters, and BPM) and a visual **Energy Flow** selector (**Ramp Up**, **Steady**, **Cool Down**).
-* **Similar Songs Generator:** Modular filter for related genre clusters, BPM tolerance, and era/year ranges.
+| **Sound, Lyrics & Tagging** | **Privacy & Design** |
+| :--- | :--- |
+| **Custom 5-Band EQ:** Editable built-in presets (with Reset) plus unlimited named custom presets, hidden cleanly when EQ is off. | **Zero Bloat:** No ads, no account, and zero background tracking. |
+| **Opt-In Synced Lyrics:** Reads local `.lrc` / MP3 tags first, manual LRCLib lookup on demand, `-0.25s / +0.25s` timing nudge, selective `.lrc` disk export. | **Scoped Folder Access:** Fast delta library scanning without broad storage permissions. |
+| **Non-Destructive Trim & Effects:** Per-track Start/End Trim, 0-10s Fade-In/Out, Pitch (`-12..+12`), Speed (`0.50x - 2.00x`), Intro/Outro silence skip. | **Pure Suite Look:** Light/Dark themes with 6 accents (default Violet), English + German UI switch. |
+| **Online Tag Diff & MP3 Writer:** Compare field-by-field and save tags + cover art into `.mp3` ID3v2.3 files. | **Portable Data:** Local playlists and JSON settings backup/restore. |
 
-### Audio DSP, Equalizer & Metadata Tagging
-* **Party Mode (DJ Crossfade & Soft BPM Match):** Dual-deck equal-power crossfade transitions (`2s - 15s`) with optional soft tempo matching based on `TBPM` tags.
-* **Equalizer & Audio Effects:** 5-band EQ with presets, glitch-free software **Pitch Shift** (`-12` to `+12` semitones), fine **Speed** (`0.50x` to `2.00x`), and **Intro/Outro-Only Silence Skip**.
-* **Non-Destructive Track Editing:** Per-track Start/End Trim and Fade-In/Fade-Out (`0-10s`) applied live in the PCM audio pipeline without altering original files.
-* **Online Metadata Diff & Direct MP3 Tag Writing:** Search online metadata, compare field-by-field, and write approved tags and cover art directly back into `.mp3` ID3v2.3 tags while preserving untouched frames.
-* **Pure Suite Standards:** Light/Dark themes with 6 accents (default **Violet**), English default UI with built-in German (`de`) switch, and JSON backup/restore.
+> **Compatibility:** Android 10+ (API 29) | Plays MP3, M4A, FLAC, OGG, Opus, and WAV files from your folders.
+
+<!-- Screenshots ready to enable once captured in assets/screenshots/:
+## Screenshots
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="25%">
+<img src="assets/screenshots/now_playing.png" alt="Now Playing" width="190"/>
+<br/><b>Now Playing</b>
+</td>
+<td align="center" width="25%">
+<img src="assets/screenshots/mood_mix.png" alt="Personal Mood Mix" width="190"/>
+<br/><b>Personal Mood Mix</b>
+</td>
+<td align="center" width="25%">
+<img src="assets/screenshots/queue.png" alt="Queue & Repeat X" width="190"/>
+<br/><b>Queue & Repeat X</b>
+</td>
+<td align="center" width="25%">
+<img src="assets/screenshots/find.png" alt="Adaptive Find" width="190"/>
+<br/><b>Adaptive Find</b>
+</td>
+</tr>
+</table>
+</div>
+-->
 
 ---
 
@@ -61,6 +93,21 @@ git clone https://github.com/LycosLane/puremusic.git
 cd puremusic
 gradle assembleDebug
 ```
+
+---
+
+## Technical Details (For Developers)
+
+<details>
+<summary>Show technical architecture and implementation notes</summary>
+
+* **UI & Architecture:** 100% Kotlin, Jetpack Compose, Material 3, single-activity navigation, in-memory `LruCache` bitmap caching (`CoverBitmapCache`), ART Baseline Profile (`androidx.profileinstaller`).
+* **Playback & DSP:** AndroidX Media3 (`ExoPlayer` + `MediaSessionService`), custom `FadeAudioProcessor` for live PCM trim/fade/silence-skip, Sonic pitch and speed shifting, dual-deck headroom-safe S-curve crossfade with `TBPM` tempo matching (`PartyMixCalculator`).
+* **Offline Mood Mix (`MoodMixEngine`):** 2D `(StyleFamily, Intensity)` scoring matrix across `ELECTRONIC`, `URBAN`, `POP`, `ROCK`, `ACOUSTIC`, `FILM`, and isolated islands (`KIDS`, `SPOKEN`, `CLASSICAL`, `SCHLAGER`); ID3v1 numeric genre decoding, multi-genre splitting, normalized album-series Jaccard matching, artist-only untagged fallback, skip-feedback penalties, and bounded `ConcurrentHashMap` caches on `Dispatchers.Default`.
+* **Storage, Lyrics & Metadata:** Room + SQLite database (with non-destructive migrations), Scoped Storage (`DocumentsContract`) delta scanner preserving playlists/stats across rescans, `.lrc` parser + `USLT` reader + opt-in `LRCLib` client, HTTPS `OnlineMetadataClient`, and direct `.mp3` ID3v2.3 writer preserving untouched frames.
+* **Quality Checks:** JUnit 4 unit test suite, Android Lint, and automated GitHub Actions release builds.
+
+</details>
 
 ---
 
