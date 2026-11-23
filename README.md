@@ -46,6 +46,14 @@ Download and install the latest signed APK from the [**GitHub Releases**](https:
    `https://github.com/LycosLane/puremusic`
 3. Tap **Add**, then **Install**. Future releases will appear automatically with a 1-tap **Update** button.
 
+### Option 3: Build from Source
+
+```bash
+git clone https://github.com/LycosLane/puremusic.git
+cd puremusic
+gradle assembleDebug
+```
+
 ---
 
 ## License
