@@ -30,8 +30,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class ArtistRole { ARTIST, ALBUM_ARTIST, COMPOSER }
-
 data class FindUiState(
     val category: FindCategory = FindCategory.ARTIST,
     val prefix: String = "",
@@ -73,9 +71,6 @@ class PureMusicViewModel(
 
     val playerState: StateFlow<PlayerState> = playerController.state
 
-    private val _artistRole = MutableStateFlow(ArtistRole.ARTIST)
-    val artistRole: StateFlow<ArtistRole> = _artistRole.asStateFlow()
-
     private val _findUiState = MutableStateFlow(FindUiState())
     val findUiState: StateFlow<FindUiState> = _findUiState.asStateFlow()
 
@@ -112,10 +107,20 @@ class PureMusicViewModel(
     fun scanLibrary() {
         if (_isScanning.value) return
         viewModelScope.launch {
-            _isScanning.value = true
+            scanLibrarySuspend()
+        }
+    }
+
+    private suspend fun scanLibrarySuspend() {
+        _isScanning.value = true
+        try {
             val count = repository.scanDirectories(settings.value.musicRootPaths)
-            _isScanning.value = false
             _statusMessage.value = "Scanned $count updated tracks"
+        } catch (e: Exception) {
+            android.util.Log.e("PureMusicViewModel", "Library scan failed", e)
+            _statusMessage.value = "Scan failed"
+        } finally {
+            _isScanning.value = false
         }
     }
 
@@ -125,11 +130,11 @@ class PureMusicViewModel(
     }
 
     fun removeMusicFolder(treeUriString: String) {
-        preferences.update { it.copy(musicRootPaths = it.musicRootPaths - treeUriString) }
-    }
-
-    fun setArtistRole(role: ArtistRole) {
-        _artistRole.value = role
+        val nextRoots = settings.value.musicRootPaths - treeUriString
+        preferences.update { it.copy(musicRootPaths = nextRoots) }
+        viewModelScope.launch {
+            repository.removeTracksOutsideRoots(nextRoots)
+        }
     }
 
     fun updateSimilarCriteria(transform: (SimilarSongsCriteria) -> SimilarSongsCriteria) {
@@ -294,10 +299,18 @@ class PureMusicViewModel(
         )
     }
 
+    private var searchMetadataJob: kotlinx.coroutines.Job? = null
+
     fun searchMetadataOnline(query: String) {
-        viewModelScope.launch {
+        searchMetadataJob?.cancel()
+        searchMetadataJob = viewModelScope.launch {
             _onlineCandidates.value = repository.searchOnlineMetadata(query)
         }
+    }
+
+    fun clearOnlineCandidates() {
+        searchMetadataJob?.cancel()
+        _onlineCandidates.value = emptyList()
     }
 
     fun saveMetadataChanges(original: TrackEntity, updated: TrackEntity, artworkUrl: String?) {
@@ -448,6 +461,13 @@ class PureMusicViewModel(
             val ok = com.lycoslane.puremusic.domain.repository.BackupManager.importBackupJson(
                 context, uri, preferences, repository.dao
             )
+            if (ok) {
+                val s = settings.value
+                playerController.updateEqualizer(s.eqEnabled, s.eqPreset, s.eqBandsMb)
+                playerController.setSpeedAndPitch(s.defaultSpeed, s.defaultPitchSemitones)
+                playerController.setSkipIntroOutroSilence(s.skipIntroOutroSilence)
+                playerController.updateAudioGuard(s.replayGainEnabled, s.hearingGuardMaxPercent)
+            }
             _statusMessage.value = if (ok) "Backup imported successfully" else "Backup import failed"
         }
     }
@@ -458,7 +478,7 @@ class PureMusicViewModel(
     fun createFolder(parentFolderPath: String, name: String) {
         viewModelScope.launch {
             val ok = repository.createSafFolder(settings.value.musicRootPaths, parentFolderPath, name)
-            if (ok) scanLibrary()
+            if (ok) scanLibrarySuspend()
             _statusMessage.value = if (ok) "Created folder '$name'" else "Could not create folder"
         }
     }
@@ -467,7 +487,7 @@ class PureMusicViewModel(
         viewModelScope.launch {
             val ok = repository.renameSafItem(settings.value.musicRootPaths, track, folderPath, newName)
             if (ok) {
-                scanLibrary()
+                scanLibrarySuspend()
             } else {
                 _statusMessage.value = "Rename failed"
             }
@@ -485,7 +505,7 @@ class PureMusicViewModel(
                 settings.value.musicRootPaths, tracks, folderPaths, targetFolderPath, isMove
             )
             if (count > 0) {
-                scanLibrary()
+                scanLibrarySuspend()
                 _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
             } else {
                 _statusMessage.value = if (isMove) "Move failed" else "Copy failed"

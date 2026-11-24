@@ -56,19 +56,22 @@ class FadeAudioProcessor : BaseAudioProcessor() {
         this.introSoundDetected = positionMs >= INTRO_WINDOW_MS
     }
 
+    fun updatePosition(positionMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        this.basePositionMs = safePos
+        this.processedSamplesSinceBase = 0L
+        this.introSoundDetected = safePos >= INTRO_WINDOW_MS
+    }
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || !isEffectNeeded()) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        val sr = inputAudioFormat.sampleRate
-        if (sr > 0 && processedSamplesSinceBase > 0L) {
-            basePositionMs += (processedSamplesSinceBase * 1000L) / sr
-            processedSamplesSinceBase = 0L
-        }
+        processedSamplesSinceBase = 0L
     }
 
     override fun onReset() {

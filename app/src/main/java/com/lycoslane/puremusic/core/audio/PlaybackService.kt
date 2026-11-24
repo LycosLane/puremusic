@@ -119,6 +119,9 @@ class PlaybackService : MediaSessionService() {
         eqEnabled = prefs.eqEnabled
         eqBandsMb = prefs.eqBandsMb
         skipIntroOutroSilence = prefs.skipIntroOutroSilence
+        if (prefs.hearingGuardMaxPercent < 100) {
+            currentGainMultiplier = (prefs.hearingGuardMaxPercent / 100f).coerceIn(0.15f, 1.0f)
+        }
 
         activeDeck = createDeck(handleAudioFocus = true)
 
@@ -326,15 +329,27 @@ class PlaybackService : MediaSessionService() {
 
             override fun setMediaItem(mediaItem: MediaItem) {
                 cancelActiveCrossfade()
+                transientErrorRetryCount = 0
                 deckProcessors[player]?.resetForNewMediaItem(0L)
                 super.setMediaItem(mediaItem)
             }
 
             override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
                 cancelActiveCrossfade()
+                transientErrorRetryCount = 0
                 val pos = if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) startPositionMs else 0L
                 deckProcessors[player]?.resetForNewMediaItem(pos)
                 super.setMediaItem(mediaItem, startPositionMs)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                deckProcessors[player]?.updatePosition(positionMs)
+                super.seekTo(positionMs)
+            }
+
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                deckProcessors[player]?.updatePosition(positionMs)
+                super.seekTo(mediaItemIndex, positionMs)
             }
 
             override fun pause() {
@@ -390,6 +405,10 @@ class PlaybackService : MediaSessionService() {
         cancelActiveCrossfade()
         eqManager.release()
         val oldDeck = activeDeck
+        val oldProcessor = deckProcessors[oldDeck]
+        val savedFadeIn = oldProcessor?.fadeInMs ?: 0L
+        val savedFadeOut = oldProcessor?.fadeOutMs ?: 0L
+        val savedDuration = oldProcessor?.trackDurationMs ?: 0L
         val item = oldDeck.currentMediaItem
         val pos = oldDeck.currentPosition.coerceAtLeast(0L)
         val wasPlaying = oldDeck.playWhenReady
@@ -407,6 +426,12 @@ class PlaybackService : MediaSessionService() {
         }
 
         newDeck.playbackParameters = PlaybackParameters.DEFAULT
+        deckProcessors[newDeck]?.updateTrackConfig(
+            fadeInMs = savedFadeIn,
+            fadeOutMs = savedFadeOut,
+            trackDurationMs = savedDuration,
+            positionMs = pos
+        )
         if (item != null) {
             newDeck.setMediaItem(item, pos)
             newDeck.prepare()
@@ -457,22 +482,30 @@ class PlaybackService : MediaSessionService() {
             .setMediaMetadata(metadataBuilder.build())
         if (trimStartMs > 0L || trimEndMs > 0L) {
             val endMs = if (trimEndMs > 0L && durationMs > trimEndMs) durationMs - trimEndMs else C.TIME_END_OF_SOURCE
-            itemBuilder.setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(trimStartMs)
-                    .setEndPositionMs(endMs)
-                    .build()
-            )
+            if (endMs == C.TIME_END_OF_SOURCE || endMs > trimStartMs) {
+                itemBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(trimStartMs)
+                        .setEndPositionMs(endMs)
+                        .build()
+                )
+            }
         }
 
+        val effectiveDurationMs = if (durationMs > 0L) {
+            (durationMs - trimStartMs - trimEndMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
         deckProcessors[incoming]?.updateTrackConfig(
             fadeInMs = fadeInMs,
             fadeOutMs = fadeOutMs,
-            trackDurationMs = durationMs,
+            trackDurationMs = effectiveDurationMs,
             positionMs = 0L
         )
 
-        incoming.setAudioAttributes(musicAudioAttributes, false)
+        outgoing.setAudioAttributes(musicAudioAttributes, false)
+        incoming.setAudioAttributes(musicAudioAttributes, true)
         incoming.volume = 0f
         incoming.playbackParameters = PlaybackParameters(initialSpeed, pitchFactor)
         incoming.setMediaItem(itemBuilder.build())

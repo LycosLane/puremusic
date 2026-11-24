@@ -176,7 +176,7 @@ object TagMetadataReader {
         val flags = header[5].toInt() and 0xFF
 
         val tagSize = decodeSynchsafeInt(header, 6)
-        val limit = minOf(tagSize, 512 * 1024)
+        val limit = minOf(tagSize, 8 * 1024 * 1024)
         var pos = 0
 
         // Skip ID3v2 Extended Header if bit 6 (0x40) is set
@@ -289,8 +289,8 @@ object TagMetadataReader {
         val text = String(payload, 1, payload.size - 1, charset)
         val sep = text.indexOf('\u0000')
         if (sep <= 0 || sep >= text.lastIndex) return null
-        val desc = text.substring(0, sep).trim()
-        val value = text.substring(sep + 1).substringBefore('\u0000').trim()
+        val desc = text.substring(0, sep).trim('\uFEFF', '\u0000', ' ')
+        val value = text.substring(sep + 1).substringBefore('\u0000').trim('\uFEFF', '\u0000', ' ')
         return desc to value
     }
 

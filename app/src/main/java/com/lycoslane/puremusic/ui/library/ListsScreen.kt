@@ -131,8 +131,10 @@ fun ListsScreen(
             )
         }
         is ListsPage.SavedPlaylist -> {
+            val playlists by viewModel.savedPlaylistsWithCount.collectAsState()
+            val allTracks by viewModel.allTracks.collectAsState()
             var playlistTracks by remember(current.id) { mutableStateOf<List<TrackEntity>>(emptyList()) }
-            LaunchedEffect(current.id) {
+            LaunchedEffect(current.id, playlists, allTracks) {
                 playlistTracks = viewModel.getTracksForPlaylist(current.id)
             }
             SmartPlaylistDetailPage(
@@ -472,7 +474,7 @@ private fun SimilarSongsFilterPage(
                     Text("Related Genres", fontWeight = FontWeight.Medium)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SimilarSongsFilter.availableGenreClusters.values.flatten().take(5).forEach { g ->
+                    SimilarSongsFilter.availableGenreClusters.values.flatten().forEach { g ->
                         val isSelected = g in criteria.selectedGenres
                         FilterChip(
                             selected = isSelected,

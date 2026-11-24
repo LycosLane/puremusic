@@ -99,7 +99,7 @@ fun QueueScreen(
 
     var isEditMode by remember { mutableStateOf(false) }
     var selectedUids by remember { mutableStateOf(setOf<Long>()) }
-    var quickMenuIndex by remember { mutableStateOf<Int?>(null) }
+    var quickMenuUid by remember { mutableStateOf<Long?>(null) }
     var showPartyModeSheet by remember { mutableStateOf(false) }
     var draggedUid by remember { mutableStateOf<Long?>(null) }
     var dragStartIndex by remember { mutableIntStateOf(0) }
@@ -180,6 +180,7 @@ fun QueueScreen(
                         enabled = upcomingCount >= 2,
                         onClick = {
                             viewModel.playerController.shuffleUpcomingQueue()
+                            onShowMessage(shuffledMsgTemplate.format(upcomingCount))
                         }
                     ) {
                         Icon(
@@ -384,7 +385,7 @@ fun QueueScreen(
                             },
                             onLongPress = {
                                 selectedUids = selectedUids + item.uid
-                                quickMenuIndex = index
+                                quickMenuUid = item.uid
                             },
                             onDragStart = {
                                 draggedUid = item.uid
@@ -433,11 +434,12 @@ fun QueueScreen(
         }
     }
 
-    val qmIdx = quickMenuIndex
-    if (qmIdx != null && qmIdx in state.queueItems.indices) {
+    val qmUid = quickMenuUid
+    val qmIdx = if (qmUid != null) state.queueItems.indexOfFirst { it.uid == qmUid } else -1
+    if (qmUid != null && qmIdx in state.queueItems.indices) {
         val targetItem = state.queueItems[qmIdx]
         val targetTrack = targetItem.track
-        ModalBottomSheet(onDismissRequest = { quickMenuIndex = null }) {
+        ModalBottomSheet(onDismissRequest = { quickMenuUid = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -456,7 +458,7 @@ fun QueueScreen(
                 TextButton(
                     onClick = {
                         selectedUids = selectedUids + state.queueItems.subList(0, qmIdx + 1).map { it.uid }
-                        quickMenuIndex = null
+                        quickMenuUid = null
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -466,7 +468,7 @@ fun QueueScreen(
                 TextButton(
                     onClick = {
                         selectedUids = selectedUids + state.queueItems.subList(qmIdx, state.queueItems.size).map { it.uid }
-                        quickMenuIndex = null
+                        quickMenuUid = null
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -479,7 +481,7 @@ fun QueueScreen(
                             selectedUids = selectedUids + state.queueItems
                                 .filter { it.track.artist.equals(targetTrack.artist, ignoreCase = true) }
                                 .map { it.uid }
-                            quickMenuIndex = null
+                            quickMenuUid = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -493,7 +495,7 @@ fun QueueScreen(
                             selectedUids = selectedUids + state.queueItems
                                 .filter { it.track.composer.equals(targetTrack.composer, ignoreCase = true) }
                                 .map { it.uid }
-                            quickMenuIndex = null
+                            quickMenuUid = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -507,7 +509,7 @@ fun QueueScreen(
                             selectedUids = selectedUids + state.queueItems
                                 .filter { it.track.album.equals(targetTrack.album, ignoreCase = true) }
                                 .map { it.uid }
-                            quickMenuIndex = null
+                            quickMenuUid = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -524,7 +526,7 @@ fun QueueScreen(
                                 .toSet()
                             viewModel.playerController.removeQueueItemsByArtist(targetTrack.artist)
                             selectedUids = selectedUids - removedUids
-                            quickMenuIndex = null
+                            quickMenuUid = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

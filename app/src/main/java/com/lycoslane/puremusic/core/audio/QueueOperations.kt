@@ -55,11 +55,13 @@ object QueueOperations {
     ): Pair<List<T>, Int> {
         if (queue.isEmpty() || currentIndex !in queue.indices) return queue to currentIndex
         if (repeatNextX <= 0) return queue to (currentIndex + 1)
+        if (queue.size == 1) return queue to 0
+        val wasLast = currentIndex == queue.lastIndex
         val mutable = queue.toMutableList()
         val finished = mutable.removeAt(currentIndex)
         val insertPos = (currentIndex + repeatNextX - 1).coerceIn(0, mutable.size)
         mutable.add(insertPos, finished)
-        val nextIndex = currentIndex.coerceAtMost(mutable.lastIndex)
+        val nextIndex = if (wasLast && insertPos >= currentIndex) 0 else currentIndex.coerceAtMost(mutable.lastIndex)
         return mutable to nextIndex
     }
 
@@ -68,10 +70,12 @@ object QueueOperations {
         currentIndex: Int
     ): Pair<List<T>, Int> {
         if (queue.isEmpty() || currentIndex !in queue.indices) return queue to currentIndex
+        if (queue.size == 1) return queue to 0
+        val wasLast = currentIndex == queue.lastIndex
         val mutable = queue.toMutableList()
         val finished = mutable.removeAt(currentIndex)
         mutable.add(finished)
-        val nextIndex = currentIndex.coerceAtMost(mutable.lastIndex)
+        val nextIndex = if (wasLast) 0 else currentIndex.coerceAtMost(mutable.lastIndex)
         return mutable to nextIndex
     }
 

@@ -23,7 +23,7 @@ data class LocalLyricsResult(
 object LocalLyricsReader {
 
     private const val MAX_LRC_BYTES = 512 * 1024
-    private const val MAX_ID3_HEADER_BYTES = 2 * 1024 * 1024
+    private const val MAX_ID3_HEADER_BYTES = 8 * 1024 * 1024
 
     fun readOfflineLyrics(
         context: Context,
@@ -152,18 +152,26 @@ object LocalLyricsReader {
                     return null
                 }
                 val version = header[3].toInt() and 0xFF
+                val flags = header[5].toInt() and 0xFF
                 val tagSize = syncsafeToInt(header, 6)
                 if (tagSize <= 0 || tagSize > MAX_ID3_HEADER_BYTES) return null
                 val payload = ByteArray(tagSize)
                 val read = readFully(input, payload, tagSize)
                 if (read <= 10) return null
-                extractUsltFromId3Payload(payload, read, version)
+                extractUsltFromId3Payload(payload, read, version, flags)
             }
+        }.onFailure {
+            android.util.Log.w("LocalLyricsReader", "Failed to read USLT from $uri", it)
         }.getOrNull()
     }
 
-    private fun extractUsltFromId3Payload(data: ByteArray, length: Int, version: Int): String? {
+    private fun extractUsltFromId3Payload(data: ByteArray, length: Int, version: Int, flags: Int): String? {
         var pos = 0
+        if (version in 3..4 && (flags and 0x40) != 0 && length >= 4) {
+            val extSize = if (version == 4) syncsafeToInt(data, 0) else bigEndianToInt(data, 0)
+            val skip = if (version == 4) extSize.coerceAtLeast(4) else (4 + extSize).coerceAtLeast(4)
+            pos = skip.coerceAtMost(length)
+        }
         if (version == 2) {
             while (pos + 6 <= length) {
                 val f0 = data[pos].toInt() and 0xFF

@@ -5,10 +5,12 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +83,10 @@ class PlayerController(
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    companion object {
+        private const val TAG = "PlayerController"
+    }
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -158,8 +165,8 @@ class PlayerController(
 
         val effectiveEndMs = if (playerDurationMs > 0L) {
             playerDurationMs
-        } else if (track.trimEndMs > 0L && track.durationMs > track.trimEndMs) {
-            track.durationMs - track.trimEndMs
+        } else if (track.durationMs > track.trimStartMs + track.trimEndMs) {
+            track.durationMs - track.trimStartMs - track.trimEndMs
         } else {
             track.durationMs
         }
@@ -176,12 +183,42 @@ class PlayerController(
         progressJob = null
     }
 
+    private fun ensureConnectedController(): MediaController? {
+        val current = mediaController
+        if (current != null && current.isConnected) return current
+        if (current != null && !current.isConnected) {
+            mediaController = null
+            controllerFuture = null
+        }
+        if (controllerFuture == null) {
+            connectToService()
+        }
+        return null
+    }
+
     private fun connectToService() {
         val sessionToken = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        val future = MediaController.Builder(appContext, sessionToken)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (mediaController === controller) {
+                        mediaController = null
+                    }
+                    controllerFuture = null
+                    stopProgressPolling()
+                    clearCrossfadeUiState(cancelServiceCrossfade = false)
+                    _state.update { it.copy(isPlaying = false) }
+                }
+            })
+            .buildAsync()
         controllerFuture = future
         future.addListener({
-            val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
+            val controller = runCatching { future.get() }
+                .onFailure { Log.w(TAG, "Failed to connect MediaController", it) }
+                .getOrNull() ?: run {
+                controllerFuture = null
+                return@addListener
+            }
             mediaController = controller
             controller.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -190,6 +227,7 @@ class PlayerController(
                         startProgressPolling()
                     } else {
                         stopProgressPolling()
+                        clearCrossfadeUiState(cancelServiceCrossfade = false)
                     }
                 }
 
@@ -197,6 +235,13 @@ class PlayerController(
                     if (playbackState == Player.STATE_ENDED) {
                         onTrackFinished()
                     }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "MediaController player error: ${error.errorCodeName}", error)
+                    stopProgressPolling()
+                    clearCrossfadeUiState(cancelServiceCrossfade = false)
+                    _state.update { it.copy(isPlaying = false) }
                 }
             })
 
@@ -269,6 +314,25 @@ class PlayerController(
 
     fun updateLibraryPool(tracks: List<TrackEntity>) {
         allLibraryTracks = tracks
+        val byId = tracks.associateBy { it.id }
+        _state.update { s ->
+            val updatedQueue = s.queueItems.mapNotNull { item ->
+                byId[item.track.id]?.let { fresh -> item.copy(track = fresh) }
+            }
+            val updatedIdx = when {
+                updatedQueue.isEmpty() -> -1
+                s.currentIndex in updatedQueue.indices -> s.currentIndex
+                else -> updatedQueue.lastIndex
+            }
+            val updatedCurrent = s.currentTrack?.let { byId[it.id] }
+            val updatedHistory = s.sessionHistory.mapNotNull { byId[it.id] }
+            s.copy(
+                queueItems = updatedQueue,
+                currentIndex = updatedIdx,
+                currentTrack = updatedCurrent,
+                sessionHistory = updatedHistory
+            )
+        }
         if (_state.value.moodMix.enabled) {
             refreshMoodMixPreview()
         }
@@ -393,7 +457,7 @@ class PlayerController(
             refreshMoodMixPreview()
         }
 
-        val controller = mediaController
+        val controller = ensureConnectedController()
         if (controller == null) {
             pendingTrackStartIndex = index
             return
@@ -421,12 +485,14 @@ class PlayerController(
             } else {
                 C.TIME_END_OF_SOURCE
             }
-            builder.setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(track.trimStartMs)
-                    .setEndPositionMs(endMs)
-                    .build()
-            )
+            if (endMs == C.TIME_END_OF_SOURCE || endMs > track.trimStartMs) {
+                builder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(track.trimStartMs)
+                        .setEndPositionMs(endMs)
+                        .build()
+                )
+            }
         }
 
         sendFadeCommand(track, safeSeekMs)
@@ -446,7 +512,13 @@ class PlayerController(
     }
 
     fun togglePlayPause() {
-        val controller = mediaController ?: return
+        val controller = ensureConnectedController() ?: run {
+            val cur = _state.value
+            if (cur.currentTrack != null && cur.currentIndex >= 0) {
+                pendingTrackStartIndex = cur.currentIndex
+            }
+            return
+        }
         if (controller.isPlaying) controller.pause() else controller.play()
     }
 
@@ -605,7 +677,7 @@ class PlayerController(
         if (userSkipped && current != null) {
             if (!loggedCurrentTrackPlay) {
                 scope.launch(Dispatchers.IO) {
-                    dao.updateTrack(current.copy(skipCount = current.skipCount + 1))
+                    dao.incrementSkipCount(current.id)
                 }
             }
             if (s.isPlayingMoodMixTrack || s.moodMix.enabled) {
@@ -936,11 +1008,16 @@ class PlayerController(
     }
 
     private fun sendFadeCommand(track: TrackEntity, positionMs: Long) {
-        val controller = mediaController ?: return
+        val controller = ensureConnectedController() ?: return
+        val effectiveDurationMs = if (track.durationMs > 0L) {
+            (track.durationMs - track.trimStartMs - track.trimEndMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
         val args = Bundle().apply {
             putLong(PlaybackService.EXTRA_FADE_IN_MS, track.fadeInMs)
             putLong(PlaybackService.EXTRA_FADE_OUT_MS, track.fadeOutMs)
-            putLong(PlaybackService.EXTRA_TRACK_DURATION_MS, track.durationMs)
+            putLong(PlaybackService.EXTRA_TRACK_DURATION_MS, effectiveDurationMs)
             putLong(PlaybackService.EXTRA_POSITION_MS, positionMs)
         }
         controller.sendCustomCommand(PlaybackService.CMD_UPDATE_FADE, args)
@@ -1059,15 +1136,35 @@ class PlayerController(
 
     fun updateTrackTrimFade(trimStartMs: Long, trimEndMs: Long, fadeInMs: Long, fadeOutMs: Long) {
         val cur = _state.value.currentTrack ?: return
+        var safeStart = trimStartMs.coerceAtLeast(0L)
+        var safeEnd = trimEndMs.coerceAtLeast(0L)
+        if (cur.durationMs > 0L) {
+            val maxTotal = (cur.durationMs - 500L).coerceAtLeast(0L)
+            if (safeStart + safeEnd > maxTotal) {
+                safeStart = safeStart.coerceAtMost(maxTotal)
+                safeEnd = (maxTotal - safeStart).coerceAtLeast(0L)
+            }
+        }
+        val safeFadeIn = fadeInMs.coerceIn(0L, 10_000L)
+        val safeFadeOut = fadeOutMs.coerceIn(0L, 10_000L)
         val updated = cur.copy(
-            trimStartMs = trimStartMs.coerceAtLeast(0L),
-            trimEndMs = trimEndMs.coerceAtLeast(0L),
-            fadeInMs = fadeInMs.coerceIn(0L, 10_000L),
-            fadeOutMs = fadeOutMs.coerceIn(0L, 10_000L)
+            trimStartMs = safeStart,
+            trimEndMs = safeEnd,
+            fadeInMs = safeFadeIn,
+            fadeOutMs = safeFadeOut
         )
-        _state.update { it.copy(currentTrack = updated) }
+        _state.update { s ->
+            s.copy(
+                currentTrack = updated,
+                queueItems = s.queueItems.map { item ->
+                    if (item.track.id == updated.id) item.copy(track = updated) else item
+                }
+            )
+        }
         sendFadeCommand(updated, mediaController?.currentPosition ?: _state.value.positionMs)
-        scope.launch(Dispatchers.IO) { dao.updateTrack(updated) }
+        scope.launch(Dispatchers.IO) {
+            dao.updateTrimFade(updated.id, safeStart, safeEnd, safeFadeIn, safeFadeOut)
+        }
     }
 
     private fun checkAndRecordPlayHistory(posMs: Long, durMs: Long) {
@@ -1080,8 +1177,10 @@ class PlayerController(
             loggedCurrentTrackPlay = true
             val now = System.currentTimeMillis()
             scope.launch(Dispatchers.IO) {
-                dao.insertPlayHistory(PlayHistoryEntity(trackId = track.id, playedAtMs = now, durationListenedMs = posMs))
-                dao.updateTrack(track.copy(playCount = track.playCount + 1, lastPlayedAtMs = now))
+                if (dao.trackExists(track.id)) {
+                    dao.insertPlayHistory(PlayHistoryEntity(trackId = track.id, playedAtMs = now, durationListenedMs = posMs))
+                    dao.incrementPlayCount(track.id, now)
+                }
             }
         }
     }
@@ -1090,8 +1189,11 @@ class PlayerController(
         progressJob?.cancel()
         crossfadeUiJob?.cancel()
         sleepTimerJob?.cancel()
+        moodMixPreviewJob?.cancel()
+        moodMixPrefsJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaController = null
+        scope.cancel()
     }
 }

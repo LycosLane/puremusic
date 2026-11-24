@@ -29,9 +29,6 @@ interface PureMusicDao {
     """)
     fun observeMostPlayedSince(sinceMs: Long, limit: Int = 50): Flow<List<TrackEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTracks(tracks: List<TrackEntity>)
-
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTracks(tracks: List<TrackEntity>)
 
@@ -40,6 +37,18 @@ interface PureMusicDao {
 
     @Update
     suspend fun updateTrack(track: TrackEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :trackId)")
+    suspend fun trackExists(trackId: Long): Boolean
+
+    @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAtMs = :playedAtMs WHERE id = :trackId")
+    suspend fun incrementPlayCount(trackId: Long, playedAtMs: Long)
+
+    @Query("UPDATE tracks SET skipCount = skipCount + 1 WHERE id = :trackId")
+    suspend fun incrementSkipCount(trackId: Long)
+
+    @Query("UPDATE tracks SET trimStartMs = :trimStartMs, trimEndMs = :trimEndMs, fadeInMs = :fadeInMs, fadeOutMs = :fadeOutMs WHERE id = :trackId")
+    suspend fun updateTrimFade(trackId: Long, trimStartMs: Long, trimEndMs: Long, fadeInMs: Long, fadeOutMs: Long)
 
     @Query("SELECT * FROM tracks")
     suspend fun getAllTracksOnce(): List<TrackEntity>

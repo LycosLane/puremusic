@@ -25,6 +25,11 @@ object CoverBitmapCache {
 
     fun getCachedAccent(path: String): Color? = paletteCache.get(path)
 
+    fun evict(path: String) {
+        cache.remove(path)
+        paletteCache.remove(path)
+    }
+
     suspend fun load(path: String): ImageBitmap? {
         cache.get(path)?.let { return it }
         return withContext(Dispatchers.IO) {

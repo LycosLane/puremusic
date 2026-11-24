@@ -96,7 +96,7 @@ fun TrackListContent(
     var longPressedIndex by remember { mutableStateOf<Int?>(null) }
 
     LazyColumn(modifier = modifier.fillMaxSize()) {
-        itemsIndexed(tracks) { idx, track ->
+        itemsIndexed(tracks, key = { _, track -> track.id }) { idx, track ->
             TrackRowWithLongPress(
                 track = track,
                 onClick = {

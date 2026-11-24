@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,8 +71,19 @@ fun SettingsScreen(
     val savedLyrics by viewModel.allSavedLyrics.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val context = LocalContext.current
+    val statusMsg by viewModel.statusMessage.collectAsState()
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     var showExportLyricsDialog by remember { mutableStateOf(false) }
-    var pendingExportLyricsTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingExportLyricsTrackIds by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf<List<Long>>(emptyList())
+    }
+
+    LaunchedEffect(statusMsg) {
+        statusMsg?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearStatusMessage()
+        }
+    }
 
     val lyricsFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -79,8 +91,8 @@ fun SettingsScreen(
         if (uri != null && pendingExportLyricsTrackIds.isNotEmpty()) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-            viewModel.exportLyricsToDirectory(context, uri, pendingExportLyricsTrackIds)
-            pendingExportLyricsTrackIds = emptySet()
+            viewModel.exportLyricsToDirectory(context, uri, pendingExportLyricsTrackIds.toSet())
+            pendingExportLyricsTrackIds = emptyList()
         }
     }
 
@@ -110,6 +122,7 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
@@ -381,7 +394,7 @@ fun SettingsScreen(
             exportableTracks = exportableTracks,
             onConfirmExport = { chosenIds ->
                 showExportLyricsDialog = false
-                pendingExportLyricsTrackIds = chosenIds
+                pendingExportLyricsTrackIds = chosenIds.toList()
                 lyricsFolderPicker.launch(null)
             },
             onDismiss = { showExportLyricsDialog = false }

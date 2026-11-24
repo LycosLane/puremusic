@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +68,26 @@ fun AudioOutputPill(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val route = remember(trackKey) { detectActiveAudioRoute(context) }
+    var route by androidx.compose.runtime.remember(trackKey) {
+        androidx.compose.runtime.mutableStateOf(detectActiveAudioRoute(context))
+    }
+
+    androidx.compose.runtime.DisposableEffect(context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val callback = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                route = detectActiveAudioRoute(context)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                route = detectActiveAudioRoute(context)
+            }
+        }
+        am?.registerAudioDeviceCallback(callback, null)
+        onDispose {
+            am?.unregisterAudioDeviceCallback(callback)
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(50),

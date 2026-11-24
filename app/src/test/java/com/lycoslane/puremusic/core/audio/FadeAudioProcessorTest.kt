@@ -14,11 +14,31 @@ import java.nio.ByteOrder
 class FadeAudioProcessorTest {
 
     @Test
-    fun bypassesPipelineWhenNoEffectIsActive() {
+    fun acceptsPcm16WhenInitiallyInactiveSoMidTrackTogglesWork() {
         val processor = FadeAudioProcessor()
         assertFalse(processor.isEffectNeeded())
         val pcm16 = AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT)
-        assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(pcm16))
+        assertEquals(pcm16, processor.configure(pcm16))
+        processor.flush()
+
+        // Passthrough when inactive
+        val input = ByteBuffer.allocateDirect(4).order(ByteOrder.LITTLE_ENDIAN)
+        input.putShort(12000).putShort((-12000).toShort())
+        input.flip()
+        processor.queueInput(input)
+        val out = processor.output
+        assertEquals(12000.toShort(), out.short)
+        assertEquals((-12000).toShort(), out.short)
+
+        // Mid-track toggle takes effect without reconfigure
+        processor.gainMultiplier = 0.5f
+        val input2 = ByteBuffer.allocateDirect(4).order(ByteOrder.LITTLE_ENDIAN)
+        input2.putShort(12000).putShort((-12000).toShort())
+        input2.flip()
+        processor.queueInput(input2)
+        val out2 = processor.output
+        assertEquals(6000.toShort(), out2.short)
+        assertEquals((-6000).toShort(), out2.short)
     }
 
     @Test

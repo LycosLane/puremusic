@@ -334,12 +334,16 @@ fun NowPlayingScreen(
 
         // Sneak preview of next track (configurable in Settings)
         val nextTrack = if (settings.showNextUpPreview) {
-            state.queueItems.getOrNull(state.currentIndex + 1)?.track
-                ?: if (state.loopMode == LoopMode.ALL && state.queueItems.size > 1 && state.currentIndex == state.queueItems.lastIndex) {
-                    state.queueItems.firstOrNull()?.track
-                } else {
-                    null
-                }
+            when {
+                state.loopMode == LoopMode.TRACK -> track
+                state.moodMix.enabled && state.moodMixPreview.isNotEmpty() -> state.moodMixPreview.firstOrNull()
+                else -> state.queueItems.getOrNull(state.currentIndex + 1)?.track
+                    ?: if (state.loopMode == LoopMode.ALL && state.queueItems.size > 1 && state.currentIndex == state.queueItems.lastIndex) {
+                        state.queueItems.firstOrNull()?.track
+                    } else {
+                        null
+                    }
+            }
         } else {
             null
         }
@@ -923,15 +927,18 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
                 }
 
                 val bandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
-                state.eqBandsMb.forEachIndexed { idx, levelMb ->
+                var dragBands by remember(state.eqBandsMb) { mutableStateOf(state.eqBandsMb) }
+                dragBands.forEachIndexed { idx, levelMb ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(bandLabels.getOrElse(idx) { "" }, modifier = Modifier.weight(0.2f), style = MaterialTheme.typography.labelSmall)
                         Slider(
                             value = levelMb.toFloat(),
                             onValueChange = { newVal ->
-                                val updated = state.eqBandsMb.toMutableList().apply { this[idx] = newVal.roundToInt() }
+                                dragBands = dragBands.toMutableList().apply { this[idx] = newVal.roundToInt() }
+                            },
+                            onValueChangeFinished = {
                                 val keepId = activePreset?.id ?: "custom"
-                                viewModel.playerController.updateEqualizer(true, keepId, updated)
+                                viewModel.playerController.updateEqualizer(true, keepId, dragBands)
                             },
                             valueRange = -1200f..1200f,
                             modifier = Modifier.weight(0.8f)
@@ -1161,14 +1168,20 @@ private fun AudioEqEditSheet(viewModel: PureMusicViewModel, onOpenMetadataDiff: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel, onClose: () -> Unit) {
-    var query by remember { mutableStateOf("${track.artist} ${track.title}") }
+    val targetTrack = remember(track.id) { track }
+    var query by remember(targetTrack.id) { mutableStateOf("${targetTrack.artist} ${targetTrack.title}") }
     val candidates by viewModel.onlineCandidates.collectAsState()
-    var selectedCandidateIdx by remember { mutableStateOf(0) }
-    var useTitle by remember { mutableStateOf(true) }
-    var useArtist by remember { mutableStateOf(true) }
-    var useAlbum by remember { mutableStateOf(true) }
-    var useYear by remember { mutableStateOf(true) }
-    var useGenre by remember { mutableStateOf(true) }
+    var selectedCandidateIdx by remember(targetTrack.id, candidates) { mutableStateOf(0) }
+    var useTitle by remember(targetTrack.id) { mutableStateOf(true) }
+    var useArtist by remember(targetTrack.id) { mutableStateOf(true) }
+    var useAlbum by remember(targetTrack.id) { mutableStateOf(true) }
+    var useYear by remember(targetTrack.id) { mutableStateOf(true) }
+    var useGenre by remember(targetTrack.id) { mutableStateOf(true) }
+
+    androidx.compose.runtime.DisposableEffect(targetTrack.id) {
+        viewModel.clearOnlineCandidates()
+        onDispose { viewModel.clearOnlineCandidates() }
+    }
 
     val quickGenres = listOf(
         "Goa", "Techno", "House", "Dance", "Pop", "K-Pop",
@@ -1197,7 +1210,7 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
                 FilterChip(
                     selected = track.genre.equals(genre, ignoreCase = true),
                     onClick = {
-                        viewModel.saveMetadataChanges(track, track.copy(genre = genre), null)
+                        viewModel.saveMetadataChanges(targetTrack, targetTrack.copy(genre = genre), null)
                         onClose()
                     },
                     label = { Text(genre, style = MaterialTheme.typography.labelSmall) }
@@ -1217,23 +1230,51 @@ private fun MetadataDiffSheet(track: TrackEntity, viewModel: PureMusicViewModel,
 
         val cand = candidates.getOrNull(selectedCandidateIdx)
         if (cand != null) {
-            Text("Comparing against: ${cand.title} - ${cand.artist}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            DiffRow("Title", track.title, cand.title, useTitle) { useTitle = it }
-            DiffRow("Artist", track.artist, cand.artist, useArtist) { useArtist = it }
-            DiffRow("Album", track.album, cand.album, useAlbum) { useAlbum = it }
-            DiffRow("Year", track.year.toString(), cand.year.toString(), useYear) { useYear = it }
-            DiffRow("Genre", track.genre, cand.genre, useGenre) { useGenre = it }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Comparing against: ${cand.title} - ${cand.artist}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (candidates.size > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                selectedCandidateIdx = (selectedCandidateIdx - 1 + candidates.size) % candidates.size
+                            }
+                        ) { Text("<") }
+                        Text("${selectedCandidateIdx + 1}/${candidates.size}", style = MaterialTheme.typography.labelSmall)
+                        TextButton(
+                            onClick = {
+                                selectedCandidateIdx = (selectedCandidateIdx + 1) % candidates.size
+                            }
+                        ) { Text(">") }
+                    }
+                }
+            }
+            DiffRow("Title", targetTrack.title, cand.title, useTitle) { useTitle = it }
+            DiffRow("Artist", targetTrack.artist, cand.artist, useArtist) { useArtist = it }
+            DiffRow("Album", targetTrack.album, cand.album, useAlbum) { useAlbum = it }
+            DiffRow("Year", targetTrack.year.toString(), cand.year.toString(), useYear) { useYear = it }
+            DiffRow("Genre", targetTrack.genre, cand.genre, useGenre) { useGenre = it }
 
             Button(
                 onClick = {
-                    val updated = track.copy(
-                        title = if (useTitle && cand.title.isNotBlank()) cand.title else track.title,
-                        artist = if (useArtist && cand.artist.isNotBlank()) cand.artist else track.artist,
-                        album = if (useAlbum && cand.album.isNotBlank()) cand.album else track.album,
-                        year = if (useYear && cand.year > 0) cand.year else track.year,
-                        genre = if (useGenre && cand.genre.isNotBlank()) cand.genre else track.genre
+                    val updated = targetTrack.copy(
+                        title = if (useTitle && cand.title.isNotBlank()) cand.title else targetTrack.title,
+                        artist = if (useArtist && cand.artist.isNotBlank()) cand.artist else targetTrack.artist,
+                        album = if (useAlbum && cand.album.isNotBlank()) cand.album else targetTrack.album,
+                        year = if (useYear && cand.year > 0) cand.year else targetTrack.year,
+                        genre = if (useGenre && cand.genre.isNotBlank()) cand.genre else targetTrack.genre
                     )
-                    viewModel.saveMetadataChanges(track, updated, cand.artworkUrl)
+                    viewModel.saveMetadataChanges(targetTrack, updated, cand.artworkUrl)
                     onClose()
                 },
                 modifier = Modifier.fillMaxWidth()

@@ -70,29 +70,36 @@ class OnlineMetadataClient {
             buildList {
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
-                    val art = item.optString("artworkUrl100")
+                    val art = item.optCleanString("artworkUrl100")
                         .takeIf { it.isNotBlank() }
                         ?.replace("100x100bb", "600x600bb")
                         ?.takeIf { isAllowedArtworkUrl(it) }
-                    val year = item.optString("releaseDate").take(4).toIntOrNull() ?: 0
+                    val year = item.optCleanString("releaseDate").take(4).toIntOrNull() ?: 0
                     add(
                         OnlineTrackCandidate(
-                            title = item.optString("trackName"),
-                            artist = item.optString("artistName"),
-                            album = item.optString("collectionName"),
+                            title = item.optCleanString("trackName"),
+                            artist = item.optCleanString("artistName"),
+                            album = item.optCleanString("collectionName"),
                             year = year,
-                            genre = item.optString("primaryGenreName"),
+                            genre = item.optCleanString("primaryGenreName"),
                             trackNumber = item.optInt("trackNumber", 0),
                             artworkUrl = art
                         )
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("OnlineMetadataClient", "searchTracks failed for query='$query'", e)
             emptyList()
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun JSONObject.optCleanString(key: String): String {
+        if (isNull(key)) return ""
+        val raw = optString(key, "").trim()
+        return if (raw.equals("null", ignoreCase = true)) "" else raw
     }
 
     suspend fun downloadArtwork(urlString: String): ByteArray? = withContext(Dispatchers.IO) {
@@ -112,6 +119,8 @@ class OnlineMetadataClient {
             } finally {
                 conn.disconnect()
             }
+        }.onFailure {
+            android.util.Log.w("OnlineMetadataClient", "downloadArtwork failed for $urlString", it)
         }.getOrNull()
     }
 }

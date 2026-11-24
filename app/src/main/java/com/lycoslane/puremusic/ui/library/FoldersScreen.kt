@@ -87,7 +87,14 @@ private fun HierarchicalFoldersBrowser(
     var showRenameDialog by remember { mutableStateOf(false) }
     var folderPickerIsMove by remember { mutableStateOf<Boolean?>(null) }
     var availableSafFolders by remember { mutableStateOf<List<SafFolderNode>>(emptyList()) }
+    var safFolders by remember { mutableStateOf<List<SafFolderNode>>(emptyList()) }
+    var safRefreshTick by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    val settings by viewModel.settings.collectAsState()
+
+    LaunchedEffect(allTracks, settings.musicRootPaths, safRefreshTick) {
+        safFolders = viewModel.getSafFolders()
+    }
 
     val isMultiSelect = selectedFolderPaths.isNotEmpty() || selectedTrackIds.isNotEmpty()
 
@@ -98,8 +105,14 @@ private fun HierarchicalFoldersBrowser(
         }
     }
 
-    val rootFolders = remember(segmentedTracks) {
-        segmentedTracks.mapNotNull { it.first.firstOrNull() }.distinct()
+    val segmentedSafFolders = remember(safFolders) {
+        safFolders.map { node ->
+            node.folderPath.trim('/').split('/').filter { it.isNotBlank() }
+        }
+    }
+
+    val rootFolders = remember(segmentedTracks, segmentedSafFolders) {
+        (segmentedTracks.mapNotNull { it.first.firstOrNull() } + segmentedSafFolders.mapNotNull { it.firstOrNull() }).distinct()
     }
     val minDepth = if (rootFolders.size == 1) 1 else 0
 
@@ -137,13 +150,17 @@ private fun HierarchicalFoldersBrowser(
             .map { it.second }
     }
 
-    val childFolders = remember(segmentedTracks, currentPath) {
+    val childFolders = remember(segmentedTracks, segmentedSafFolders, currentPath) {
         val depth = currentPath.size
+        val counts = sortedMapOf<String, Int>(String.CASE_INSENSITIVE_ORDER)
+        segmentedSafFolders
+            .filter { segs -> segs.size > depth && segs.take(depth) == currentPath }
+            .forEach { segs -> counts.putIfAbsent(segs[depth], 0) }
         segmentedTracks
             .filter { (segs, _) -> segs.size > depth && segs.take(depth) == currentPath }
             .groupBy { (segs, _) -> segs[depth] }
-            .mapValues { (_, list) -> list.size }
-            .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            .forEach { (name, list) -> counts[name] = list.size }
+        counts
     }
 
     val directTracks = remember(segmentedTracks, currentPath) {
@@ -356,6 +373,7 @@ private fun HierarchicalFoldersBrowser(
                     enabled = newName.isNotBlank(),
                     onClick = {
                         viewModel.createFolder(currentPath.joinToString("/"), newName)
+                        safRefreshTick++
                         showNewFolderDialog = false
                     }
                 ) { Text("Create") }
@@ -447,7 +465,13 @@ private fun FlatFoldersBrowser(
     reselectSignal: Int,
     onNavigateNowPlaying: () -> Unit
 ) {
-    val groupedByFolder = remember(allTracks) { allTracks.groupBy { it.folderPath }.toSortedMap() }
+    val groupedByFolder = remember(allTracks) {
+        allTracks.groupBy { it.folderPath }
+            .mapValues { (_, list) ->
+                list.sortedWith(compareBy<TrackEntity> { it.trackNumber }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            }
+            .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(reselectSignal) {
@@ -496,7 +520,7 @@ private fun FlatFoldersBrowser(
 
         if (selectedFolder == null) {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(groupedByFolder.entries.toList()) { (folderPath, tracks) ->
+                items(groupedByFolder.entries.toList(), key = { it.key }) { (folderPath, tracks) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -510,7 +534,7 @@ private fun FlatFoldersBrowser(
                             Spacer(modifier = Modifier.size(14.dp))
                             Column {
                                 Text(folderPath.substringAfterLast("/").ifBlank { folderPath }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${tracks.size} tracks • $folderPath", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

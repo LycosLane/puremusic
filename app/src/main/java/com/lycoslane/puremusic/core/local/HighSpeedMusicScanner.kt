@@ -3,6 +3,7 @@ package com.lycoslane.puremusic.core.local
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 
 data class SafAudioFile(
     val uri: Uri,
@@ -19,15 +20,36 @@ data class SafAudioFile(
  */
 object HighSpeedMusicScanner {
 
+    private const val TAG = "HighSpeedMusicScanner"
+
     val supportedExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav")
 
-    fun scanTreeUri(context: Context, treeUri: Uri): List<SafAudioFile> {
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return emptyList()
-        val rootName = rootDocId.substringAfterLast(':').ifBlank { "Music" }
+    data class ScanResult(
+        val files: List<SafAudioFile>,
+        val hadQueryError: Boolean
+    )
+
+    fun scanTreeUri(
+        context: Context,
+        treeUri: Uri,
+        rootDisplayName: String? = null
+    ): List<SafAudioFile> = scanTreeUriDetailed(context, treeUri, rootDisplayName).files
+
+    fun scanTreeUriDetailed(
+        context: Context,
+        treeUri: Uri,
+        rootDisplayName: String? = null
+    ): ScanResult {
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+            .onFailure { Log.w(TAG, "Failed to read tree document ID for $treeUri", it) }
+            .getOrNull()
+            ?: return ScanResult(emptyList(), hadQueryError = true)
+        val rootName = rootDisplayName?.takeIf { it.isNotBlank() }
+            ?: rootDocId.substringAfterLast(':').ifBlank { "Music" }
         val results = ArrayList<SafAudioFile>(256)
         val queue = ArrayDeque<Pair<String, String>>()
         queue.add(rootDocId to rootName)
+        var hadError = false
 
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -75,8 +97,11 @@ object HighSpeedMusicScanner {
                         }
                     }
                 }
+            }.onFailure {
+                hadError = true
+                Log.w(TAG, "Failed to query SAF children for $childrenUri", it)
             }
         }
-        return results
+        return ScanResult(results, hadQueryError = hadError)
     }
 }

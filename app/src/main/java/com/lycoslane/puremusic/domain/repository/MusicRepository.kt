@@ -120,8 +120,12 @@ class MusicRepository(
         if (rootTreeUris.isEmpty()) return@withContext 0
 
         val existingByPath = dao.getAllTracksOnce().associateBy { it.filePath }
+        val rootNames = com.lycoslane.puremusic.core.local.SafFileManager.resolveRootNames(rootTreeUris)
+        var hadAnyQueryError = false
         val discovered = rootTreeUris.flatMap { uriStr ->
-            HighSpeedMusicScanner.scanTreeUri(context, Uri.parse(uriStr))
+            val res = HighSpeedMusicScanner.scanTreeUriDetailed(context, Uri.parse(uriStr), rootNames[uriStr])
+            if (res.hadQueryError) hadAnyQueryError = true
+            res.files
         }
         val discoveredPaths = HashSet<String>(discovered.size)
 
@@ -176,8 +180,8 @@ class MusicRepository(
             dao.updateTracks(toUpdate)
         }
 
-        // Prune tracks that were deleted from the configured music folders
-        if (discoveredPaths.isNotEmpty()) {
+        // Prune tracks that were deleted from the configured music folders (skip only if a SAF root query failed)
+        if (!hadAnyQueryError) {
             val staleIds = existingByPath.values
                 .filter { it.filePath !in discoveredPaths }
                 .map { it.id }
@@ -187,6 +191,20 @@ class MusicRepository(
         }
 
         updatedCount
+    }
+
+    suspend fun removeTracksOutsideRoots(remainingTreeUris: Set<String>) = withContext(Dispatchers.IO) {
+        val all = dao.getAllTracksOnce()
+        val staleIds = if (remainingTreeUris.isEmpty()) {
+            all.map { it.id }
+        } else {
+            all.filter { track ->
+                remainingTreeUris.none { root -> track.filePath.startsWith(root) }
+            }.map { it.id }
+        }
+        staleIds.chunked(500).forEach { chunk ->
+            dao.deleteTracksByIds(chunk)
+        }
     }
 
     suspend fun listSafFolders(treeUris: Set<String>): List<com.lycoslane.puremusic.core.local.SafFolderNode> =
@@ -209,7 +227,22 @@ class MusicRepository(
     ): Boolean = withContext(Dispatchers.IO) {
         if (track != null) {
             val uri = Uri.parse(track.contentUri ?: track.filePath)
-            return@withContext com.lycoslane.puremusic.core.local.SafFileManager.renameDocument(context, uri, newName) != null
+            val currentDisplayName = com.lycoslane.puremusic.core.local.SafFileManager.queryDisplayName(context, uri)
+            val origExt = currentDisplayName
+                ?.substringAfterLast('.', "")
+                ?.takeIf { it.isNotBlank() && it.length <= 8 }
+                ?: "mp3"
+            val sanitizedBase = com.lycoslane.puremusic.core.local.SafFileManager.sanitizeFileName(newName)
+            val targetName = if (origExt.isNotEmpty() && !sanitizedBase.endsWith(".$origExt", ignoreCase = true)) {
+                "$sanitizedBase.$origExt"
+            } else {
+                sanitizedBase
+            }
+            val newUri = com.lycoslane.puremusic.core.local.SafFileManager.renameDocument(context, uri, targetName)
+                ?: return@withContext false
+            val newPath = newUri.toString()
+            dao.updateTrack(track.copy(filePath = newPath, contentUri = newPath))
+            return@withContext true
         }
         if (folderPath != null) {
             val node = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(context, treeUris, folderPath)
@@ -226,33 +259,70 @@ class MusicRepository(
         targetFolderPath: String,
         isMove: Boolean
     ): Int = withContext(Dispatchers.IO) {
-        val targetNode = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(context, treeUris, targetFolderPath)
-            ?: return@withContext 0
+        val allFolders = com.lycoslane.puremusic.core.local.SafFileManager.listAllFolders(context, treeUris)
+        val targetNode = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(
+            context, treeUris, targetFolderPath, cachedFolders = allFolders
+        ) ?: return@withContext 0
+        val targetNorm = targetNode.folderPath.trim('/')
         var count = 0
 
         for (track in tracks) {
             val srcUri = Uri.parse(track.contentUri ?: track.filePath)
-            val srcParent = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(context, treeUris, track.folderPath)?.docUri
-            val displayName = track.title.ifBlank { "track" } + "." + (track.filePath.substringAfterLast('.', "mp3").take(5))
+            val srcParent = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(
+                context, treeUris, track.folderPath, cachedFolders = allFolders
+            )?.docUri
+            val realDisplayName = com.lycoslane.puremusic.core.local.SafFileManager.queryDisplayName(context, srcUri)
             val mime = context.contentResolver.getType(srcUri) ?: "audio/mpeg"
-            val ok = if (isMove) {
-                com.lycoslane.puremusic.core.local.SafFileManager.moveFile(context, srcUri, srcParent, displayName, mime, targetNode.docUri) != null
-            } else {
-                com.lycoslane.puremusic.core.local.SafFileManager.copyFile(context, srcUri, displayName, mime, targetNode.docUri) != null
+            val fallbackExt = when {
+                mime.contains("flac", ignoreCase = true) -> "flac"
+                mime.contains("mp4", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "m4a"
+                mime.contains("ogg", ignoreCase = true) -> "ogg"
+                mime.contains("opus", ignoreCase = true) -> "opus"
+                mime.contains("wav", ignoreCase = true) -> "wav"
+                else -> "mp3"
             }
-            if (ok) count++
+            val displayName = realDisplayName?.takeIf { it.isNotBlank() }
+                ?: "${com.lycoslane.puremusic.core.local.SafFileManager.sanitizeFileName(track.title)}.$fallbackExt"
+            val newUri = if (isMove) {
+                com.lycoslane.puremusic.core.local.SafFileManager.moveFile(context, srcUri, srcParent, displayName, mime, targetNode.docUri)
+            } else {
+                com.lycoslane.puremusic.core.local.SafFileManager.copyFile(context, srcUri, displayName, mime, targetNode.docUri)
+            }
+            if (newUri != null) {
+                if (isMove) {
+                    val newPath = newUri.toString()
+                    dao.updateTrack(
+                        track.copy(
+                            filePath = newPath,
+                            contentUri = newPath,
+                            folderPath = targetNode.folderPath
+                        )
+                    )
+                }
+                count++
+            }
         }
 
         for (fp in folderPaths) {
-            val srcNode = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(context, treeUris, fp) ?: continue
-            if (srcNode.docUri == targetNode.docUri) continue
-            val parentPath = fp.trim('/').substringBeforeLast('/', "")
+            val srcNode = com.lycoslane.puremusic.core.local.SafFileManager.findFolder(
+                context, treeUris, fp, cachedFolders = allFolders
+            ) ?: continue
+            val fpNorm = srcNode.folderPath.trim('/')
+            if (srcNode.docUri == targetNode.docUri ||
+                targetNorm.equals(fpNorm, ignoreCase = true) ||
+                targetNorm.startsWith("$fpNorm/", ignoreCase = true)
+            ) {
+                continue
+            }
+            val parentPath = fpNorm.substringBeforeLast('/', "")
             val srcParent = if (parentPath.isNotEmpty()) {
-                com.lycoslane.puremusic.core.local.SafFileManager.findFolder(context, treeUris, parentPath)?.docUri
+                com.lycoslane.puremusic.core.local.SafFileManager.findFolder(
+                    context, treeUris, parentPath, cachedFolders = allFolders
+                )?.docUri
             } else {
                 null
             }
-            val folderName = fp.trim('/').substringAfterLast('/')
+            val folderName = fpNorm.substringAfterLast('/')
             if (com.lycoslane.puremusic.core.local.SafFileManager.copyOrMoveFolder(
                     context, srcNode.treeUri, srcNode.docUri, srcParent, folderName, targetNode.docUri, isMove
                 )
@@ -283,6 +353,7 @@ class MusicRepository(
             val coverKey = "${updated.albumArtist.ifBlank { updated.artist }}_${updated.album}".hashCode()
             val coverFile = File(coversDir, "$coverKey.jpg")
             TagMetadataReader.writeDownsampledCover(coverBytes, coverFile)
+            com.lycoslane.puremusic.ui.components.CoverBitmapCache.evict(coverFile.absolutePath)
             finalTrack = updated.copy(coverPath = coverFile.absolutePath)
         }
 
@@ -290,7 +361,9 @@ class MusicRepository(
         if (result.updatedFileSizeBytes != null) {
             finalTrack = finalTrack.copy(fileSizeBytes = result.updatedFileSizeBytes)
         }
-        dao.updateTrack(finalTrack)
+        if (result.success || coverBytes != null) {
+            dao.updateTrack(finalTrack)
+        }
         result
     }
 

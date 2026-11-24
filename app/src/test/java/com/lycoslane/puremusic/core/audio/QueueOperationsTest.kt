@@ -112,4 +112,16 @@ class QueueOperationsTest {
         val multiDown = QueueOperations.moveGroupToPosition(items, draggedUid = 10L, selectedUids = setOf(10L, 30L, 50L), targetIndex = 2)
         assertEquals(listOf(20L, 40L, 10L, 30L, 50L), multiDown.map { it.uid })
     }
+
+    @Test
+    fun advanceWithRepeatAllAndRepeatXWrapFromLastIndexToZero() {
+        val q = (1L..3L).map { track(it) }
+        val (reorderedAll, nextAll) = QueueOperations.advanceWithRepeatAll(q, currentIndex = 2)
+        assertEquals(0, nextAll)
+        assertEquals(listOf(1L, 2L, 3L), reorderedAll.map { it.id })
+
+        val (reorderedX, nextX) = QueueOperations.advanceWithRepeatX(q, currentIndex = 2, repeatNextX = 5)
+        assertEquals(0, nextX)
+        assertEquals(listOf(1L, 2L, 3L), reorderedX.map { it.id })
+    }
 }
