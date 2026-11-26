@@ -98,7 +98,7 @@ class PureMusicViewModel(
 
     init {
         viewModelScope.launch {
-            allTracks.collect { tracks ->
+            repository.observeAllTracks().collect { tracks ->
                 playerController.updateLibraryPool(tracks)
             }
         }
@@ -149,6 +149,10 @@ class PureMusicViewModel(
 
     fun setFolderDisplayMode(mode: FolderDisplayMode) {
         preferences.update { it.copy(folderDisplayMode = mode) }
+    }
+
+    fun setHideHiddenFiles(enabled: Boolean) {
+        preferences.update { it.copy(hideHiddenFiles = enabled) }
     }
 
     fun setShowNextUpPreview(enabled: Boolean) {

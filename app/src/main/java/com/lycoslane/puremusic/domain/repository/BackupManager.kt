@@ -39,6 +39,7 @@ object BackupManager {
                     put("accent", s.lightAccent.id)
                     put("languageCode", s.languageCode)
                     put("folderDisplayMode", s.folderDisplayMode.name)
+                    put("hideHiddenFiles", s.hideHiddenFiles)
                     put("defaultSpeed", s.defaultSpeed.toDouble())
                     put("defaultPitchSemitones", s.defaultPitchSemitones)
                     put("skipIntroOutroSilence", s.skipIntroOutroSilence)
@@ -124,6 +125,7 @@ object BackupManager {
                     darkAccent = accent,
                     languageCode = safeLang,
                     folderDisplayMode = folderMode,
+                    hideHiddenFiles = s.optBoolean("hideHiddenFiles", cur.hideHiddenFiles),
                     defaultSpeed = safeSpeed,
                     defaultPitchSemitones = s.optInt("defaultPitchSemitones", cur.defaultPitchSemitones).coerceIn(-12, 12),
                     skipIntroOutroSilence = s.optBoolean("skipIntroOutroSilence", cur.skipIntroOutroSilence),

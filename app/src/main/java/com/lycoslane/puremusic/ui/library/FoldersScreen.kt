@@ -55,6 +55,21 @@ import com.lycoslane.puremusic.core.preferences.FolderDisplayMode
 import com.lycoslane.puremusic.ui.viewmodel.PureMusicViewModel
 import kotlinx.coroutines.launch
 
+internal fun isHiddenFolderPath(folderPath: String): Boolean =
+    folderPath.trim('/').split('/').any { it.isNotBlank() && it.startsWith('.') }
+
+internal fun isHiddenFileName(pathOrUri: String): Boolean {
+    val decoded = pathOrUri
+        .replace("%2F", "/", ignoreCase = true)
+        .replace("%3A", ":", ignoreCase = true)
+        .replace("%2E", ".", ignoreCase = true)
+    val fileName = decoded.substringAfterLast('/').substringAfterLast(':')
+    return fileName.startsWith('.')
+}
+
+internal fun isHiddenTrack(track: TrackEntity): Boolean =
+    isHiddenFolderPath(track.folderPath) || isHiddenFileName(track.contentUri ?: track.filePath)
+
 @Composable
 fun FoldersScreen(
     viewModel: PureMusicViewModel,
@@ -63,11 +78,14 @@ fun FoldersScreen(
 ) {
     val allTracks by viewModel.allTracks.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val visibleTracks = remember(allTracks, settings.hideHiddenFiles) {
+        if (settings.hideHiddenFiles) allTracks.filterNot { isHiddenTrack(it) } else allTracks
+    }
 
     if (settings.folderDisplayMode == FolderDisplayMode.SHOW_ALL_FOLDERS) {
-        FlatFoldersBrowser(allTracks, viewModel, reselectSignal, onNavigateNowPlaying)
+        FlatFoldersBrowser(visibleTracks, viewModel, reselectSignal, onNavigateNowPlaying)
     } else {
-        HierarchicalFoldersBrowser(allTracks, viewModel, reselectSignal, onNavigateNowPlaying)
+        HierarchicalFoldersBrowser(visibleTracks, settings.hideHiddenFiles, viewModel, reselectSignal, onNavigateNowPlaying)
     }
 }
 
@@ -75,6 +93,7 @@ fun FoldersScreen(
 @Composable
 private fun HierarchicalFoldersBrowser(
     allTracks: List<TrackEntity>,
+    hideHiddenFiles: Boolean,
     viewModel: PureMusicViewModel,
     reselectSignal: Int,
     onNavigateNowPlaying: () -> Unit
@@ -96,6 +115,15 @@ private fun HierarchicalFoldersBrowser(
         safFolders = viewModel.getSafFolders()
     }
 
+    LaunchedEffect(hideHiddenFiles) {
+        if (hideHiddenFiles) {
+            val hiddenIdx = currentPath.indexOfFirst { it.startsWith('.') }
+            if (hiddenIdx >= 0) {
+                currentPath = currentPath.take(hiddenIdx)
+            }
+        }
+    }
+
     val isMultiSelect = selectedFolderPaths.isNotEmpty() || selectedTrackIds.isNotEmpty()
 
     val segmentedTracks = remember(allTracks) {
@@ -105,8 +133,12 @@ private fun HierarchicalFoldersBrowser(
         }
     }
 
-    val segmentedSafFolders = remember(safFolders) {
-        safFolders.map { node ->
+    val visibleSafFolders = remember(safFolders, hideHiddenFiles) {
+        if (hideHiddenFiles) safFolders.filterNot { isHiddenFolderPath(it.folderPath) } else safFolders
+    }
+
+    val segmentedSafFolders = remember(visibleSafFolders) {
+        visibleSafFolders.map { node ->
             node.folderPath.trim('/').split('/').filter { it.isNotBlank() }
         }
     }
@@ -197,7 +229,12 @@ private fun HierarchicalFoldersBrowser(
                         }
                         IconButton(onClick = {
                             scope.launch {
-                                availableSafFolders = viewModel.getSafFolders()
+                                val folders = viewModel.getSafFolders()
+                                availableSafFolders = if (hideHiddenFiles) {
+                                    folders.filterNot { isHiddenFolderPath(it.folderPath) }
+                                } else {
+                                    folders
+                                }
                                 folderPickerIsMove = false
                             }
                         }) {
@@ -205,7 +242,12 @@ private fun HierarchicalFoldersBrowser(
                         }
                         IconButton(onClick = {
                             scope.launch {
-                                availableSafFolders = viewModel.getSafFolders()
+                                val folders = viewModel.getSafFolders()
+                                availableSafFolders = if (hideHiddenFiles) {
+                                    folders.filterNot { isHiddenFolderPath(it.folderPath) }
+                                } else {
+                                    folders
+                                }
                                 folderPickerIsMove = true
                             }
                         }) {
@@ -473,6 +515,12 @@ private fun FlatFoldersBrowser(
             .toSortedMap(String.CASE_INSENSITIVE_ORDER)
     }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(groupedByFolder) {
+        if (selectedFolder != null && selectedFolder !in groupedByFolder) {
+            selectedFolder = null
+        }
+    }
 
     LaunchedEffect(reselectSignal) {
         if (reselectSignal > 0 && selectedFolder != null) {

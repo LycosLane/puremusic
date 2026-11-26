@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import com.lycoslane.puremusic.core.audio.EnergyFlow
 import com.lycoslane.puremusic.core.audio.EqPresetItem
 import com.lycoslane.puremusic.core.audio.EqPresets
+import com.lycoslane.puremusic.core.audio.LoopMode
 import com.lycoslane.puremusic.core.audio.MoodMixConfig
+import com.lycoslane.puremusic.core.audio.QueueRepeatMode
+import com.lycoslane.puremusic.core.audio.ShuffleMode
 import com.lycoslane.puremusic.ui.theme.PureAccent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +21,17 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ViewMode { GRID, LIST }
 enum class FolderDisplayMode { NAVIGATE_FOLDERS, SHOW_ALL_FOLDERS }
 
+data class SavedPlaybackState(
+    val queueTrackIds: List<Long> = emptyList(),
+    val currentIndex: Int = 0,
+    val positionMs: Long = 0L,
+    val loopMode: LoopMode = LoopMode.OFF,
+    val shuffleMode: ShuffleMode = ShuffleMode.OFF,
+    val queueRepeatMode: QueueRepeatMode = QueueRepeatMode.OFF,
+    val sourcePlaylistId: Long? = null,
+    val sourcePlaylistName: String? = null
+)
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val lightAccent: PureAccent = PureAccent.VIOLET,
@@ -25,6 +39,7 @@ data class AppSettings(
     val languageCode: String = LocaleHelper.LANG_ENGLISH,
     val viewMode: ViewMode = ViewMode.GRID,
     val folderDisplayMode: FolderDisplayMode = FolderDisplayMode.NAVIGATE_FOLDERS,
+    val hideHiddenFiles: Boolean = true,
     val showNextUpPreview: Boolean = true,
     val lyricsEnabled: Boolean = false,
     // Global audio defaults (inherited by Folder/Album/Track unless overridden)
@@ -89,6 +104,7 @@ class AppPreferences(context: Context) {
             languageCode = prefs.getString("language_code", LocaleHelper.LANG_ENGLISH) ?: LocaleHelper.LANG_ENGLISH,
             viewMode = view,
             folderDisplayMode = folderMode,
+            hideHiddenFiles = prefs.getBoolean("hide_hidden_files", true),
             showNextUpPreview = prefs.getBoolean("show_next_up_preview", true),
             lyricsEnabled = prefs.getBoolean("lyrics_enabled", false),
             defaultSpeed = prefs.getFloat("default_speed", 1.0f).coerceIn(0.5f, 3.0f),
@@ -123,6 +139,53 @@ class AppPreferences(context: Context) {
         }
     }
 
+    fun loadPlaybackState(): SavedPlaybackState {
+        val rawIds = prefs.getString("playback_queue_ids", "").orEmpty()
+        val ids = if (rawIds.isBlank()) {
+            emptyList()
+        } else {
+            rawIds.split(",").mapNotNull { it.toLongOrNull() }
+        }
+        val loopMode = runCatching {
+            LoopMode.valueOf(prefs.getString("playback_loop_mode", LoopMode.OFF.name) ?: LoopMode.OFF.name)
+        }.getOrDefault(LoopMode.OFF)
+        val shuffleMode = runCatching {
+            ShuffleMode.valueOf(prefs.getString("playback_shuffle_mode", ShuffleMode.OFF.name) ?: ShuffleMode.OFF.name)
+        }.getOrDefault(ShuffleMode.OFF)
+        val queueRepeatMode = runCatching {
+            QueueRepeatMode.valueOf(
+                prefs.getString("playback_queue_repeat_mode", QueueRepeatMode.OFF.name) ?: QueueRepeatMode.OFF.name
+            )
+        }.getOrDefault(QueueRepeatMode.OFF)
+        val rawPlaylistId = prefs.getLong("playback_source_playlist_id", -1L)
+        val sourcePlaylistId = if (rawPlaylistId >= 0L) rawPlaylistId else null
+        val sourcePlaylistName = prefs.getString("playback_source_playlist_name", null)?.takeIf { it.isNotBlank() }
+
+        return SavedPlaybackState(
+            queueTrackIds = ids,
+            currentIndex = prefs.getInt("playback_current_index", 0).coerceAtLeast(0),
+            positionMs = prefs.getLong("playback_position_ms", 0L).coerceAtLeast(0L),
+            loopMode = loopMode,
+            shuffleMode = shuffleMode,
+            queueRepeatMode = queueRepeatMode,
+            sourcePlaylistId = sourcePlaylistId,
+            sourcePlaylistName = sourcePlaylistName
+        )
+    }
+
+    fun savePlaybackState(state: SavedPlaybackState) {
+        prefs.edit()
+            .putString("playback_queue_ids", state.queueTrackIds.joinToString(","))
+            .putInt("playback_current_index", state.currentIndex.coerceAtLeast(0))
+            .putLong("playback_position_ms", state.positionMs.coerceAtLeast(0L))
+            .putString("playback_loop_mode", state.loopMode.name)
+            .putString("playback_shuffle_mode", state.shuffleMode.name)
+            .putString("playback_queue_repeat_mode", state.queueRepeatMode.name)
+            .putLong("playback_source_playlist_id", state.sourcePlaylistId ?: -1L)
+            .putString("playback_source_playlist_name", state.sourcePlaylistName ?: "")
+            .apply()
+    }
+
     private fun save(s: AppSettings) {
         prefs.edit()
             .putString("theme_mode", s.themeMode.name)
@@ -131,6 +194,7 @@ class AppPreferences(context: Context) {
             .putString("language_code", s.languageCode)
             .putString("view_mode", s.viewMode.name)
             .putString("folder_display_mode", s.folderDisplayMode.name)
+            .putBoolean("hide_hidden_files", s.hideHiddenFiles)
             .putBoolean("show_next_up_preview", s.showNextUpPreview)
             .putBoolean("lyrics_enabled", s.lyricsEnabled)
             .putFloat("default_speed", s.defaultSpeed)

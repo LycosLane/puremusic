@@ -206,6 +206,28 @@ fun SettingsScreen(
                     label = { Text("Show All Subfolders") }
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_hide_hidden_files),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_hide_hidden_files_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.hideHiddenFiles,
+                    onCheckedChange = { viewModel.setHideHiddenFiles(it) }
+                )
+            }
 
             // Player Display Options
             Text("Player Display", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

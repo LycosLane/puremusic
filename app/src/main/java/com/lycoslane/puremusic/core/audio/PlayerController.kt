@@ -20,6 +20,7 @@ import com.lycoslane.puremusic.core.database.PlayHistoryEntity
 import com.lycoslane.puremusic.core.database.PureMusicDao
 import com.lycoslane.puremusic.core.database.TrackEntity
 import com.lycoslane.puremusic.core.preferences.AppPreferences
+import com.lycoslane.puremusic.core.preferences.SavedPlaybackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -86,11 +89,21 @@ class PlayerController(
 
     companion object {
         private const val TAG = "PlayerController"
+        private const val POSITION_PERSIST_INTERVAL_MS = 3_000L
     }
+
+    private data class PendingTrackStart(
+        val index: Int,
+        val autoPlay: Boolean,
+        val initialSeekMs: Long = 0L
+    )
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
-    private var pendingTrackStartIndex: Int? = null
+    private var pendingTrackStart: PendingTrackStart? = null
+    private var hasUserInteractedWithQueue = false
+    private var lastPersistedPositionMs: Long = -1L
+    private var lastPersistedAtElapsedMs: Long = 0L
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -115,11 +128,15 @@ class PlayerController(
 
     init {
         val prefs = preferences.settings.value
+        val savedPlayback = preferences.loadPlaybackState()
         _state.update {
             it.copy(
                 speed = prefs.defaultSpeed,
                 pitchSemitones = prefs.defaultPitchSemitones,
                 skipIntroOutroSilence = prefs.skipIntroOutroSilence,
+                loopMode = savedPlayback.loopMode,
+                shuffleMode = savedPlayback.shuffleMode,
+                queueRepeatMode = savedPlayback.queueRepeatMode,
                 moodMix = prefs.moodMix,
                 partyModeEnabled = prefs.partyModeEnabled,
                 partyCrossfadeSeconds = prefs.partyCrossfadeSeconds,
@@ -131,6 +148,99 @@ class PlayerController(
         }
 
         connectToService()
+        restoreSavedPlaybackState(savedPlayback)
+    }
+
+    private fun restoreSavedPlaybackState(saved: SavedPlaybackState) {
+        if (saved.queueTrackIds.isEmpty()) return
+        scope.launch {
+            val tracks = withContext(Dispatchers.IO) { dao.getAllTracksOnce() }
+            if (hasUserInteractedWithQueue || _state.value.queueItems.isNotEmpty() || tracks.isEmpty()) {
+                return@launch
+            }
+            val byId = tracks.associateBy { it.id }
+            val restoredTracks = ArrayList<TrackEntity>(saved.queueTrackIds.size)
+            var adjustedIndex = 0
+            saved.queueTrackIds.forEachIndexed { oldIdx, id ->
+                val track = byId[id]
+                if (track != null) {
+                    if (oldIdx < saved.currentIndex) adjustedIndex++
+                    restoredTracks.add(track)
+                }
+            }
+            if (restoredTracks.isEmpty()) return@launch
+
+            val safeIndex = adjustedIndex.coerceIn(0, restoredTracks.lastIndex)
+            val currentTrack = restoredTracks[safeIndex]
+            val maxPos = if (currentTrack.durationMs > 0L) {
+                (currentTrack.durationMs - 1_000L).coerceAtLeast(0L)
+            } else {
+                Long.MAX_VALUE
+            }
+            val safePositionMs = saved.positionMs.coerceIn(0L, maxPos)
+            val wrapped = QueueOperations.wrapTracks(restoredTracks)
+
+            _state.update { s ->
+                s.copy(
+                    queueItems = wrapped,
+                    currentIndex = safeIndex,
+                    currentTrack = currentTrack,
+                    isPlaying = false,
+                    positionMs = safePositionMs,
+                    durationMs = currentTrack.durationMs,
+                    loopMode = saved.loopMode,
+                    shuffleMode = saved.shuffleMode,
+                    queueRepeatMode = saved.queueRepeatMode,
+                    sourcePlaylistId = saved.sourcePlaylistId,
+                    sourcePlaylistName = saved.sourcePlaylistName,
+                    sourcePlaylistTrackCount = if (saved.sourcePlaylistId != null) restoredTracks.size else 0
+                )
+            }
+            lastPersistedPositionMs = safePositionMs
+            lastPersistedAtElapsedMs = SystemClock.elapsedRealtime()
+
+            val controller = mediaController
+            if (controller != null && controller.isConnected) {
+                if (!controller.isPlaying && controller.currentMediaItem == null) {
+                    prepareMediaItemOnController(
+                        controller = controller,
+                        track = currentTrack,
+                        autoPlay = false,
+                        initialSeekMs = safePositionMs
+                    )
+                }
+            } else {
+                pendingTrackStart = PendingTrackStart(
+                    index = safeIndex,
+                    autoPlay = false,
+                    initialSeekMs = safePositionMs
+                )
+            }
+        }
+    }
+
+    fun persistCurrentState() {
+        persistPlaybackState()
+    }
+
+    private fun persistPlaybackState(forcePositionMs: Long? = null) {
+        val s = _state.value
+        val pos = (forcePositionMs ?: mediaController?.currentPosition?.takeIf { it >= 0L } ?: s.positionMs)
+            .coerceAtLeast(0L)
+        lastPersistedPositionMs = pos
+        lastPersistedAtElapsedMs = SystemClock.elapsedRealtime()
+        preferences.savePlaybackState(
+            SavedPlaybackState(
+                queueTrackIds = s.queueItems.map { it.track.id },
+                currentIndex = s.currentIndex.coerceAtLeast(0),
+                positionMs = pos,
+                loopMode = s.loopMode,
+                shuffleMode = s.shuffleMode,
+                queueRepeatMode = s.queueRepeatMode,
+                sourcePlaylistId = s.sourcePlaylistId,
+                sourcePlaylistName = s.sourcePlaylistName
+            )
+        )
     }
 
     private fun startProgressPolling() {
@@ -145,6 +255,12 @@ class PlayerController(
                     _state.update { it.copy(positionMs = pos, durationMs = if (rawDur > 0L) rawDur else it.durationMs) }
                     checkAndRecordPlayHistory(pos, dur)
                     checkAndTriggerPartyCrossfade(pos, rawDur)
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (nowElapsed - lastPersistedAtElapsedMs >= POSITION_PERSIST_INTERVAL_MS &&
+                        abs(pos - lastPersistedPositionMs) >= 1_000L
+                    ) {
+                        persistPlaybackState(forcePositionMs = pos)
+                    }
                 }
                 delay(400L)
             }
@@ -208,6 +324,7 @@ class PlayerController(
                     stopProgressPolling()
                     clearCrossfadeUiState(cancelServiceCrossfade = false)
                     _state.update { it.copy(isPlaying = false) }
+                    persistPlaybackState()
                 }
             })
             .buildAsync()
@@ -228,6 +345,7 @@ class PlayerController(
                     } else {
                         stopProgressPolling()
                         clearCrossfadeUiState(cancelServiceCrossfade = false)
+                        persistPlaybackState(forcePositionMs = controller.currentPosition.coerceAtLeast(0L))
                     }
                 }
 
@@ -254,10 +372,22 @@ class PlayerController(
                 startProgressPolling()
             }
 
-            val pendingIdx = pendingTrackStartIndex
-            if (pendingIdx != null) {
-                pendingTrackStartIndex = null
-                startTrackAt(pendingIdx)
+            val pending = pendingTrackStart
+            if (pending != null) {
+                pendingTrackStart = null
+                if (pending.autoPlay) {
+                    startTrackAt(pending.index, autoPlay = true, initialSeekMs = pending.initialSeekMs)
+                } else if (!controller.isPlaying && controller.currentMediaItem == null) {
+                    val track = _state.value.queueItems.getOrNull(pending.index)?.track
+                    if (track != null) {
+                        prepareMediaItemOnController(
+                            controller = controller,
+                            track = track,
+                            autoPlay = false,
+                            initialSeekMs = pending.initialSeekMs
+                        )
+                    }
+                }
             }
         }, ContextCompat.getMainExecutor(appContext))
     }
@@ -347,6 +477,7 @@ class PlayerController(
         sourcePlaylistName: String? = null
     ) {
         if (tracks.isEmpty()) return
+        hasUserInteractedWithQueue = true
         val working = if (shuffleQueue) tracks.shuffled() else tracks
         val wrapped = QueueOperations.wrapTracks(working)
         val idx = startIndex.coerceIn(0, wrapped.lastIndex)
@@ -372,16 +503,19 @@ class PlayerController(
 
     fun playQueueItemAt(index: Int) {
         if (index !in _state.value.queueItems.indices) return
+        hasUserInteractedWithQueue = true
         startTrackAt(index)
     }
 
     fun playMoodMixTrack(track: TrackEntity) {
+        hasUserInteractedWithQueue = true
         val currentIdx = _state.value.currentIndex
         startTrackInternal(track = track, index = currentIdx, isMoodMixTrack = true, autoPlay = true)
     }
 
     fun appendToQueue(tracks: List<TrackEntity>, loopMode: LoopMode? = null) {
         if (tracks.isEmpty()) return
+        hasUserInteractedWithQueue = true
         val wasEmpty = _state.value.queueItems.isEmpty()
         val wrapped = QueueOperations.wrapTracks(tracks)
         _state.update {
@@ -393,13 +527,21 @@ class PlayerController(
         if (wasEmpty) {
             _state.update { it.copy(sessionHistory = emptyList(), sessionStartedAtMs = System.currentTimeMillis()) }
             startTrackAt(0)
+        } else {
+            persistPlaybackState()
         }
     }
 
-    private fun startTrackAt(index: Int, autoPlay: Boolean = true) {
+    private fun startTrackAt(index: Int, autoPlay: Boolean = true, initialSeekMs: Long = 0L) {
         val q = _state.value.queueItems
         val track = q.getOrNull(index)?.track ?: return
-        startTrackInternal(track = track, index = index, isMoodMixTrack = false, autoPlay = autoPlay)
+        startTrackInternal(
+            track = track,
+            index = index,
+            isMoodMixTrack = false,
+            autoPlay = autoPlay,
+            initialSeekMs = initialSeekMs
+        )
     }
 
     private fun clearCrossfadeUiState(cancelServiceCrossfade: Boolean = false) {
@@ -412,57 +554,13 @@ class PlayerController(
         }
     }
 
-    private fun startTrackInternal(
+    private fun prepareMediaItemOnController(
+        controller: MediaController,
         track: TrackEntity,
-        index: Int,
-        isMoodMixTrack: Boolean,
-        autoPlay: Boolean = true,
-        initialSeekMs: Long = 0L
+        autoPlay: Boolean,
+        initialSeekMs: Long
     ) {
-        loggedCurrentTrackPlay = false
-        crossfadeTriggeredForUid = null
-        crossfadeCooldownUntilMs = SystemClock.elapsedRealtime() + 2_000L
-        clearCrossfadeUiState()
-
-        if (isMoodMixTrack) {
-            moodMixSession = moodMixSession.copy(
-                stepCount = moodMixSession.stepCount + 1,
-                anchorIntensity = if (moodMixSession.anchorIntensity >= 0f) {
-                    moodMixSession.anchorIntensity
-                } else {
-                    MoodMixEngine.computeTrackIntensity(track)
-                }
-            )
-        }
-
         val safeSeekMs = initialSeekMs.coerceAtLeast(0L)
-        _state.update { s ->
-            val updatedHistory = if (s.sessionHistory.lastOrNull()?.id == track.id) {
-                s.sessionHistory
-            } else {
-                s.sessionHistory + track
-            }
-            s.copy(
-                currentTrack = track,
-                currentIndex = index,
-                isPlayingMoodMixTrack = isMoodMixTrack,
-                moodMixPreview = if (s.moodMix.enabled) s.moodMixPreview else emptyList(),
-                positionMs = safeSeekMs,
-                durationMs = track.durationMs,
-                sessionHistory = updatedHistory,
-                sessionStartedAtMs = if (s.sessionStartedAtMs == 0L) System.currentTimeMillis() else s.sessionStartedAtMs
-            )
-        }
-        if (_state.value.moodMix.enabled) {
-            refreshMoodMixPreview()
-        }
-
-        val controller = ensureConnectedController()
-        if (controller == null) {
-            pendingTrackStartIndex = index
-            return
-        }
-
         val uri = Uri.parse(track.contentUri ?: track.filePath)
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -511,15 +609,102 @@ class PlayerController(
         }
     }
 
+    private fun startTrackInternal(
+        track: TrackEntity,
+        index: Int,
+        isMoodMixTrack: Boolean,
+        autoPlay: Boolean = true,
+        initialSeekMs: Long = 0L
+    ) {
+        loggedCurrentTrackPlay = false
+        crossfadeTriggeredForUid = null
+        crossfadeCooldownUntilMs = SystemClock.elapsedRealtime() + 2_000L
+        clearCrossfadeUiState()
+
+        if (isMoodMixTrack) {
+            moodMixSession = moodMixSession.copy(
+                stepCount = moodMixSession.stepCount + 1,
+                anchorIntensity = if (moodMixSession.anchorIntensity >= 0f) {
+                    moodMixSession.anchorIntensity
+                } else {
+                    MoodMixEngine.computeTrackIntensity(track)
+                }
+            )
+        }
+
+        val safeSeekMs = initialSeekMs.coerceAtLeast(0L)
+        _state.update { s ->
+            val updatedHistory = if (s.sessionHistory.lastOrNull()?.id == track.id) {
+                s.sessionHistory
+            } else {
+                s.sessionHistory + track
+            }
+            s.copy(
+                currentTrack = track,
+                currentIndex = index,
+                isPlayingMoodMixTrack = isMoodMixTrack,
+                moodMixPreview = if (s.moodMix.enabled) s.moodMixPreview else emptyList(),
+                positionMs = safeSeekMs,
+                durationMs = track.durationMs,
+                sessionHistory = updatedHistory,
+                sessionStartedAtMs = if (s.sessionStartedAtMs == 0L) System.currentTimeMillis() else s.sessionStartedAtMs
+            )
+        }
+        persistPlaybackState(forcePositionMs = safeSeekMs)
+        if (_state.value.moodMix.enabled) {
+            refreshMoodMixPreview()
+        }
+
+        val controller = ensureConnectedController()
+        if (controller == null) {
+            pendingTrackStart = PendingTrackStart(
+                index = index,
+                autoPlay = autoPlay,
+                initialSeekMs = safeSeekMs
+            )
+            return
+        }
+
+        prepareMediaItemOnController(
+            controller = controller,
+            track = track,
+            autoPlay = autoPlay,
+            initialSeekMs = safeSeekMs
+        )
+    }
+
     fun togglePlayPause() {
         val controller = ensureConnectedController() ?: run {
             val cur = _state.value
             if (cur.currentTrack != null && cur.currentIndex >= 0) {
-                pendingTrackStartIndex = cur.currentIndex
+                pendingTrackStart = PendingTrackStart(
+                    index = cur.currentIndex,
+                    autoPlay = true,
+                    initialSeekMs = cur.positionMs
+                )
             }
             return
         }
-        if (controller.isPlaying) controller.pause() else controller.play()
+        if (controller.isPlaying) {
+            controller.pause()
+            persistPlaybackState(forcePositionMs = controller.currentPosition.coerceAtLeast(0L))
+        } else {
+            if (controller.currentMediaItem == null) {
+                val cur = _state.value
+                val track = cur.currentTrack ?: cur.queueItems.getOrNull(cur.currentIndex)?.track
+                if (track != null) {
+                    startTrackInternal(
+                        track = track,
+                        index = cur.currentIndex,
+                        isMoodMixTrack = cur.isPlayingMoodMixTrack,
+                        autoPlay = true,
+                        initialSeekMs = cur.positionMs
+                    )
+                    return
+                }
+            }
+            controller.play()
+        }
     }
 
     fun seekBy(deltaMs: Long) {
@@ -541,6 +726,7 @@ class PlayerController(
         controller.seekTo(target)
         _state.update { it.copy(positionMs = target) }
         _state.value.currentTrack?.let { sendFadeCommand(it, target) }
+        persistPlaybackState(forcePositionMs = target)
     }
 
     fun seekTo(positionMs: Long) {
@@ -550,6 +736,7 @@ class PlayerController(
         controller.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
         _state.value.currentTrack?.let { sendFadeCommand(it, clamped) }
+        persistPlaybackState(forcePositionMs = clamped)
     }
 
     private fun crossfadeToTrackAt(index: Int, outgoingTrack: TrackEntity?) {
@@ -631,6 +818,7 @@ class PlayerController(
                 sessionStartedAtMs = if (cur.sessionStartedAtMs == 0L) System.currentTimeMillis() else cur.sessionStartedAtMs
             )
         }
+        persistPlaybackState(forcePositionMs = 0L)
         if (_state.value.moodMix.enabled) {
             refreshMoodMixPreview()
         }
@@ -847,6 +1035,7 @@ class PlayerController(
             }
             it.copy(loopMode = next)
         }
+        persistPlaybackState()
     }
 
     fun cycleShuffleMode() {
@@ -854,6 +1043,7 @@ class PlayerController(
             val next = if (it.shuffleMode == ShuffleMode.DYNAMIC) ShuffleMode.OFF else ShuffleMode.DYNAMIC
             it.copy(shuffleMode = next)
         }
+        persistPlaybackState()
     }
 
     fun shuffleUpcomingQueue(): Int {
@@ -864,11 +1054,13 @@ class PlayerController(
             shuffledCount = upcomingCount
             s.copy(queueItems = QueueOperations.shuffleUpcoming(s.queueItems, s.currentIndex))
         }
+        if (shuffledCount >= 2) persistPlaybackState()
         return shuffledCount
     }
 
     fun setQueueRepeatMode(mode: QueueRepeatMode) {
         _state.update { it.copy(queueRepeatMode = mode) }
+        persistPlaybackState()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -881,6 +1073,7 @@ class PlayerController(
             val newCurIdx = mutable.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
             s.copy(queueItems = mutable, currentIndex = newCurIdx)
         }
+        persistPlaybackState()
     }
 
     fun removeQueueItem(index: Int) {
@@ -896,6 +1089,7 @@ class PlayerController(
             val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
             s.copy(queueItems = updated, currentIndex = newCurIdx)
         }
+        persistPlaybackState()
     }
 
     fun moveSelectedQueueItemsToNext(selectedUids: Set<Long>) {
@@ -906,6 +1100,7 @@ class PlayerController(
             val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
             s.copy(queueItems = updated, currentIndex = newCurIdx)
         }
+        persistPlaybackState()
     }
 
     fun moveQueueGroup(draggedUid: Long, selectedUids: Set<Long>, targetIndex: Int) {
@@ -921,10 +1116,12 @@ class PlayerController(
             val newCurIdx = updated.indexOfFirst { it.uid == currentUid }.coerceAtLeast(0)
             s.copy(queueItems = updated, currentIndex = newCurIdx)
         }
+        persistPlaybackState()
     }
 
     fun removeQueueItems(selectedUids: Set<Long>) {
         if (selectedUids.isEmpty()) return
+        hasUserInteractedWithQueue = true
         val before = _state.value
         val currentUid = before.queueItems.getOrNull(before.currentIndex)?.uid
         val remaining = before.queueItems.filterNot { it.uid in selectedUids }
@@ -933,7 +1130,7 @@ class PlayerController(
         if (remaining.isEmpty()) {
             mediaController?.stop()
             mediaController?.clearMediaItems()
-            pendingTrackStartIndex = null
+            pendingTrackStart = null
             _state.update {
                 it.copy(
                     queueItems = emptyList(),
@@ -944,6 +1141,7 @@ class PlayerController(
                     durationMs = 0L
                 )
             }
+            persistPlaybackState(forcePositionMs = 0L)
             return
         }
 
@@ -960,6 +1158,8 @@ class PlayerController(
 
         if (currentRemoved) {
             startTrackAt(newCurIdx, autoPlay = before.isPlaying)
+        } else {
+            persistPlaybackState()
         }
     }
 
@@ -1186,6 +1386,7 @@ class PlayerController(
     }
 
     fun release() {
+        persistPlaybackState()
         progressJob?.cancel()
         crossfadeUiJob?.cancel()
         sleepTimerJob?.cancel()

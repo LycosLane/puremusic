@@ -96,8 +96,8 @@ class PlaybackService : MediaSessionService() {
     private var standbyDeck: ExoPlayer? = null
     private var outgoingDeck: ExoPlayer? = null
     private val deckProcessors = mutableMapOf<ExoPlayer, FadeAudioProcessor>()
+    private val deckEqualizers = mutableMapOf<ExoPlayer, EqualizerManager>()
 
-    private val eqManager = EqualizerManager()
     private var eqEnabled = false
     private var eqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
     private var skipIntroOutroSilence = false
@@ -187,14 +187,10 @@ class PlaybackService : MediaSessionService() {
                             eqEnabled = args.getBoolean(EXTRA_EQ_ENABLED, false)
                             eqBandsMb = args.getIntArray(EXTRA_EQ_BANDS)?.toList() ?: listOf(0, 0, 0, 0, 0)
                             if (!eqEnabled) {
-                                eqManager.release()
+                                deckEqualizers.values.forEach { it.release() }
                             } else {
-                                val sessionId = activeDeck.audioSessionId
-                                if (sessionId > 0) {
-                                    eqManager.attachToSession(sessionId, true, eqBandsMb)
-                                } else {
-                                    eqManager.applySettings(true, eqBandsMb)
-                                }
+                                syncDeckEqualizer(activeDeck)
+                                outgoingDeck?.let { syncDeckEqualizer(it) }
                             }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
@@ -236,6 +232,20 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
+    private fun syncDeckEqualizer(deck: ExoPlayer) {
+        val manager = deckEqualizers.getOrPut(deck) { EqualizerManager() }
+        if (!eqEnabled) {
+            manager.release()
+            return
+        }
+        val sessionId = deck.audioSessionId
+        if (sessionId > 0) {
+            manager.attachToSession(sessionId, true, eqBandsMb)
+        } else {
+            manager.applySettings(true, eqBandsMb)
+        }
+    }
+
     private fun createDeck(handleAudioFocus: Boolean): ExoPlayer {
         val processor = FadeAudioProcessor().apply {
             skipIntroOutroSilence = this@PlaybackService.skipIntroOutroSilence
@@ -266,23 +276,20 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         deckProcessors[deck] = processor
+        deckEqualizers[deck] = EqualizerManager()
 
         deck.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (deck !== activeDeck) return
-                if (eqEnabled && audioSessionId > 0) {
-                    eqManager.attachToSession(audioSessionId, true, eqBandsMb)
-                } else {
-                    eqManager.release()
-                }
+                if (deck !== activeDeck && deck !== outgoingDeck) return
+                syncDeckEqualizer(deck)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (deck !== activeDeck) return
+                if (deck !== activeDeck && deck !== outgoingDeck) return
                 if (!eqEnabled) {
-                    eqManager.release()
+                    deckEqualizers[deck]?.release()
                 } else if (isPlaying) {
-                    eqManager.attachToSession(deck.audioSessionId, true, eqBandsMb)
+                    syncDeckEqualizer(deck)
                 }
             }
 
@@ -330,6 +337,7 @@ class PlaybackService : MediaSessionService() {
             override fun setMediaItem(mediaItem: MediaItem) {
                 cancelActiveCrossfade()
                 transientErrorRetryCount = 0
+                deckProcessors[player]?.clearCrossfade()
                 deckProcessors[player]?.resetForNewMediaItem(0L)
                 super.setMediaItem(mediaItem)
             }
@@ -338,6 +346,7 @@ class PlaybackService : MediaSessionService() {
                 cancelActiveCrossfade()
                 transientErrorRetryCount = 0
                 val pos = if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) startPositionMs else 0L
+                deckProcessors[player]?.clearCrossfade()
                 deckProcessors[player]?.resetForNewMediaItem(pos)
                 super.setMediaItem(mediaItem, startPositionMs)
             }
@@ -392,18 +401,21 @@ class PlaybackService : MediaSessionService() {
             out.volume = 0f
             out.stop()
             out.clearMediaItems()
+            deckProcessors[out]?.clearCrossfade()
+            deckEqualizers[out]?.release()
             out.volume = 1f
             out.setAudioAttributes(musicAudioAttributes, false)
             standbyDeck = out
             outgoingDeck = null
         }
+        deckProcessors[activeDeck]?.clearCrossfade()
         activeDeck.volume = 1f
-        activeDeck.setAudioAttributes(musicAudioAttributes, true)
     }
 
     private fun resetAudioEngine() {
         cancelActiveCrossfade()
-        eqManager.release()
+        deckEqualizers.values.forEach { it.release() }
+        deckEqualizers.clear()
         val oldDeck = activeDeck
         val oldProcessor = deckProcessors[oldDeck]
         val savedFadeIn = oldProcessor?.fadeInMs ?: 0L
@@ -437,9 +449,7 @@ class PlaybackService : MediaSessionService() {
             newDeck.prepare()
             newDeck.playWhenReady = wasPlaying
         }
-        if (eqEnabled && newDeck.audioSessionId > 0) {
-            eqManager.attachToSession(newDeck.audioSessionId, true, eqBandsMb)
-        }
+        syncDeckEqualizer(newDeck)
     }
 
     private fun startCrossfadeToNext(args: Bundle) {
@@ -497,47 +507,57 @@ class PlaybackService : MediaSessionService() {
         } else {
             0L
         }
-        deckProcessors[incoming]?.updateTrackConfig(
-            fadeInMs = fadeInMs,
-            fadeOutMs = fadeOutMs,
-            trackDurationMs = effectiveDurationMs,
-            positionMs = 0L
-        )
+
+        // Arm sample-accurate DSP fade-in on incoming before decoding starts (gain = 0.0 on sample 0)
+        // so AudioTrack.setVolume() is never stepped during playback.
+        deckProcessors[incoming]?.apply {
+            updateTrackConfig(
+                fadeInMs = fadeInMs,
+                fadeOutMs = fadeOutMs,
+                trackDurationMs = effectiveDurationMs,
+                positionMs = 0L
+            )
+            startCrossfadeIn(crossfadeMs)
+        }
 
         outgoing.setAudioAttributes(musicAudioAttributes, false)
         incoming.setAudioAttributes(musicAudioAttributes, true)
-        incoming.volume = 0f
+        outgoing.volume = 1f
+        incoming.volume = 1f
         incoming.playbackParameters = PlaybackParameters(initialSpeed, pitchFactor)
         incoming.setMediaItem(itemBuilder.build())
         incoming.prepare()
         incoming.play()
+        syncDeckEqualizer(incoming)
 
         mediaSession?.player = wrapDeck(incoming)
 
         crossfadeJob = serviceScope.launch {
-            val startTimeMs = SystemClock.elapsedRealtime()
-            while (isActive) {
-                val elapsed = SystemClock.elapsedRealtime() - startTimeMs
-                val progress = (elapsed.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
-                val (outGain, inGain) = PartyMixCalculator.equalPowerGains(progress)
-                outgoing.volume = outGain
-                incoming.volume = inGain
-                if (progress >= 1f) break
-                delay(16L)
+            // Wait briefly for incoming deck to reach STATE_READY so both DSP ramps stay in sync
+            // and outgoing does not fade out prematurely while incoming is still opening the file.
+            val waitStart = SystemClock.elapsedRealtime()
+            while (isActive &&
+                incoming.playbackState != Player.STATE_READY &&
+                incoming.playbackState != Player.STATE_ENDED &&
+                SystemClock.elapsedRealtime() - waitStart < 1_200L
+            ) {
+                delay(10L)
             }
+
+            // Start sample-accurate DSP fade-out on outgoing deck
+            deckProcessors[outgoing]?.startCrossfadeOut(crossfadeMs)
+
+            // Wait full crossfade duration + 250ms silence drain so AudioTrack outputs pure 0s before stop()
+            delay(crossfadeMs + 250L)
 
             outgoing.stop()
             outgoing.clearMediaItems()
+            deckProcessors[outgoing]?.clearCrossfade()
+            deckEqualizers[outgoing]?.release()
             outgoing.volume = 1f
             outgoing.setAudioAttributes(musicAudioAttributes, false)
             standbyDeck = outgoing
             outgoingDeck = null
-
-            incoming.volume = 1f
-            incoming.setAudioAttributes(musicAudioAttributes, true)
-            if (eqEnabled && incoming.audioSessionId > 0) {
-                eqManager.attachToSession(incoming.audioSessionId, true, eqBandsMb)
-            }
 
             if (abs(initialSpeed - targetSpeed) > 0.005f) {
                 val steps = 25
@@ -567,7 +587,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         crossfadeJob?.cancel()
         serviceScope.cancel()
-        eqManager.release()
+        deckEqualizers.values.forEach { it.release() }
+        deckEqualizers.clear()
         outgoingDeck?.release()
         outgoingDeck = null
         standbyDeck?.release()

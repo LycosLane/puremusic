@@ -59,6 +59,8 @@
     <string name="save_playlist_confirm_large_body">You are about to save %d tracks into one playlist. Continue?</string>
 
     <string name="settings_title">Settings</string>
+    <string name="settings_hide_hidden_files">Hide hidden files &amp; folders</string>
+    <string name="settings_hide_hidden_files_desc">Hide files and folders starting with a dot (.) in the folder browser</string>
     <string name="settings_show_next_up">Show \'Up Next\' preview in player</string>
     <string name="settings_show_next_up_desc">Display a compact preview of the next track above player controls</string>
     <string name="player_up_next">Up Next</string>

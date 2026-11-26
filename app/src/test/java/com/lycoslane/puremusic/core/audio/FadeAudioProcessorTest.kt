@@ -96,4 +96,92 @@ class FadeAudioProcessorTest {
         assertEquals(10000.toShort(), out.short)
         assertEquals((-10000).toShort(), out.short)
     }
+
+    @Test
+    fun crossfadeInRampsSmoothlyFromZeroToUnityPerSample() {
+        val processor = FadeAudioProcessor()
+        processor.startCrossfadeIn(durationMs = 100L) // 100 frames at 1000 Hz
+        assertTrue(processor.isEffectNeeded())
+        val pcm16 = AudioProcessor.AudioFormat(1000, 1, C.ENCODING_PCM_16BIT)
+        assertEquals(pcm16, processor.configure(pcm16))
+        processor.flush()
+
+        val frames = 120
+        val input = ByteBuffer.allocateDirect(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(frames) { input.putShort(20000) }
+        input.flip()
+
+        processor.queueInput(input)
+        val out = processor.output
+        val samples = ShortArray(frames) { out.short }
+
+        // First sample must start at exact 0 (no pop-in click)
+        assertEquals(0.toShort(), samples[0])
+        // Midpoint should be smoothly ramped around ~40-50% of 20000
+        assertTrue("Midpoint sample=${samples[50]}", samples[50] in 7000..11000)
+        // After crossfade completes (frame >= 100), full unity amplitude
+        assertEquals(20000.toShort(), samples[105])
+        // Check adjacent sample steps are small (no coarse zipper jumps)
+        for (i in 1 until frames) {
+            val diff = kotlin.math.abs(samples[i].toInt() - samples[i - 1].toInt())
+            assertTrue("Step discontinuity at frame $i: diff=$diff", diff <= 600)
+        }
+    }
+
+    @Test
+    fun crossfadeOutRampsToZeroAndHoldsDigitalSilenceUntilCleared() {
+        val processor = FadeAudioProcessor()
+        processor.startCrossfadeOut(durationMs = 100L) // 100 frames at 1000 Hz
+        assertTrue(processor.isEffectNeeded())
+        val pcm16 = AudioProcessor.AudioFormat(1000, 1, C.ENCODING_PCM_16BIT)
+        assertEquals(pcm16, processor.configure(pcm16))
+        processor.flush()
+
+        val frames = 120
+        val input = ByteBuffer.allocateDirect(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(frames) { input.putShort(20000) }
+        input.flip()
+
+        processor.queueInput(input)
+        val out = processor.output
+        val samples = ShortArray(frames) { out.short }
+
+        // Starts at full amplitude
+        assertEquals(20000.toShort(), samples[0])
+        // Ends at exact digital silence and holds silence past durationMs
+        assertEquals(0.toShort(), samples[100])
+        assertEquals(0.toShort(), samples[119])
+
+        // Clearing crossfade restores passthrough
+        processor.clearCrossfade()
+        val input2 = ByteBuffer.allocateDirect(2).order(ByteOrder.LITTLE_ENDIAN)
+        input2.putShort(15000).flip()
+        processor.queueInput(input2)
+        assertEquals(15000.toShort(), processor.output.short)
+    }
+
+    @Test
+    fun outroSilenceSkipDoesNotDropBriefZeroCrossingsInQuietMusic() {
+        val processor = FadeAudioProcessor().apply {
+            skipIntroOutroSilence = true
+            updateTrackConfig(
+                fadeInMs = 0L,
+                fadeOutMs = 0L,
+                trackDurationMs = 30_000L,
+                positionMs = 20_000L // inside last 15s outro window
+            )
+        }
+        val pcm16 = AudioProcessor.AudioFormat(1000, 1, C.ENCODING_PCM_16BIT)
+        assertEquals(pcm16, processor.configure(pcm16))
+        processor.flush()
+
+        // 50ms of quiet/zero samples (< 120ms hold) must NOT be dropped
+        val frames = 50
+        val input = ByteBuffer.allocateDirect(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(frames) { input.putShort(100) }
+        input.flip()
+
+        processor.queueInput(input)
+        assertEquals(frames * 2, processor.output.remaining())
+    }
 }
