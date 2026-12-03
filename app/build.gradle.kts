@@ -79,6 +79,12 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("Fixes GHSA-xxph-c9ww-hj94 (CVE-2026-102554)")
+        }
+    }
+
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
@@ -108,4 +114,8 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.palette.ktx)
     implementation(libs.jaudiotagger)
+}
+
+configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+    resolutionStrategy.activateDependencyLocking()
 }
